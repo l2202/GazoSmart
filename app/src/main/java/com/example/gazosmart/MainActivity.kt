@@ -1,0 +1,656 @@
+package com.example.gazosmart
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.util.Locale
+
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { GazoSmartApp() }
+    }
+}
+
+private val pantallas = listOf(
+    "Inicio",
+    "Catálogo",
+    "Registro / edición",
+    "Comparador",
+    "Servicio",
+    "Saturación",
+    "Calculadora",
+    "Recomendaciones"
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GazoSmartApp() {
+    val estaciones = remember {
+        mutableStateListOf(
+            Gasolinera(
+                1,
+                "Estación A",
+                "Pemex",
+                "Av. Principal 100",
+                "Morelia",
+                23.20,
+                24.80,
+                24.10,
+                6.0
+            ),
+            Gasolinera(
+                2,
+                "Estación B",
+                "Mobil",
+                "Calz. Norte 25",
+                "Morelia",
+                23.70,
+                25.10,
+                24.50,
+                1.0
+            ),
+            Gasolinera(
+                3,
+                "Estación C",
+                "BP",
+                "Blvd. Centro 50",
+                "Morelia",
+                24.10,
+                25.30,
+                24.90,
+                2.0
+            )
+        )
+    }
+    val evaluaciones = remember {
+        mutableStateListOf(
+            Evaluacion(2, 5, 4, 5, "Buena atencion"),
+            Evaluacion(2, 4, 4, 4, "el gasero esta guapo"),
+            Evaluacion(3, 5, 5, 4, "huele chido")
+        )
+    }
+    val reportes = remember {
+        mutableStateListOf(
+            Reporte(1, 5, 15, "02/11/2026 10:30"),
+            Reporte(2, 2, 3, "02/11/2026 10:35"),
+            Reporte(3, 0, 0, "02/11/2026 10:40")
+        )
+    }
+    var pantalla by remember { mutableStateOf("Inicio") }
+    var drawer by remember { mutableStateOf(false) }
+    var editId by remember { mutableIntStateOf(0) }
+    var combustible by remember { mutableStateOf("Regular") }
+    var litros by remember { mutableStateOf("20") }
+    var rendimiento by remember { mutableStateOf("12") }
+    var criterio by remember { mutableStateOf("Menor costo estimado") }
+    var mensaje by remember { mutableStateOf("") }
+    var borrarId by remember { mutableIntStateOf(0) }
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(drawer) { if (drawer) drawerState.open() else drawerState.close() }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Text(
+                    "GazoSmart",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(20.dp),
+                    fontWeight = FontWeight.Bold
+                )
+                pantallas.forEach { item ->
+                    NavigationDrawerItem(
+                        label = { Text(item) },
+                        selected = pantalla == item,
+                        onClick = { pantalla = item; drawer = false },
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        icon = { Icon(icono(item), null) })
+                }
+
+            }
+        }
+    ) {
+        Scaffold(topBar = {
+            TopAppBar(
+                title = { Text(" $pantalla") },
+                navigationIcon = {
+                    IconButton(onClick = { drawer = true }) {
+                        Icon(Icons.Default.Menu, "Menú")
+                    }
+                }
+            )
+        }, floatingActionButton = {
+            if (pantalla == "Catálogo") FloatingActionButton(onClick = {
+                editId = 0; pantalla = "Registro / edición"
+            }) { Icon(Icons.Default.Add, "Agregar") }
+        }) { padding ->
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .padding(16.dp)
+            ) {
+                when (pantalla) {
+                    "Inicio" -> Inicio(estaciones, evaluaciones, reportes)
+                    "Catálogo" -> {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(estaciones) { e ->
+                                Card(Modifier.fillMaxWidth()) {
+                                    Column(Modifier.padding(14.dp)) {
+                                        Text(e.nombre, fontWeight = FontWeight.Bold)
+                                        Text("${e.marca} · ${e.municipio} · ${if (e.activa) "Activa" else "Inactiva"}")
+                                        Text(
+                                            "Regular: ${precio(e.regular)} | Premium: ${precio(e.premium)} | Diesel: ${
+                                                precio(
+                                                    e.diesel
+                                                )
+                                            }"
+                                        )
+                                        Text("Desvío: ${e.desvio} km")
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            TextButton(onClick = {
+                                                editId = e.id; pantalla = "Registro / edición"
+                                            }) { Text("Editar") }
+                                            TextButton(onClick = {
+                                                borrarId = e.id
+                                            }) { Text("Eliminar") }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    "Registro / edición" -> Formulario(
+                        estaciones,
+                        editId,
+                        onSave = {
+                            mensaje = it; if (it.startsWith("Guardado")) pantalla = "Catálogo"
+                        },
+                        onCancel = { pantalla = "Catálogo" })
+
+                    "Comparador" -> Comparador(estaciones, combustible, { combustible = it })
+                    "Servicio" -> Servicio(estaciones, evaluaciones, { mensaje = it })
+                    "Saturación" -> Saturacion(estaciones, reportes, { mensaje = it })
+                    "Calculadora" -> Calculadora(
+                        estaciones,
+                        combustible,
+                        { combustible = it },
+                        litros,
+                        { litros = it },
+                        rendimiento,
+                        { rendimiento = it })
+
+                    "Recomendaciones" -> Recomendaciones(
+                        estaciones,
+                        evaluaciones,
+                        reportes,
+                        combustible,
+                        { combustible = it },
+                        criterio,
+                        { criterio = it },
+                        litros,
+                        rendimiento
+                    )
+                }
+                if (mensaje.isNotBlank()) {
+                    Spacer(Modifier.height(8.dp)); Text(
+                        mensaje,
+                        color = MaterialTheme.colorScheme.primary
+                    ); }
+            }
+        }
+    }
+    if (borrarId != 0) AlertDialog(
+        onDismissRequest = { borrarId = 0 },
+        title = { Text("Eliminar estación") },
+        text = { Text("¿Deseas eliminar esta estación y sus evaluaciones y reportes asociados?") },
+        confirmButton = {
+            TextButton(onClick = {
+                estaciones.removeAll { it.id == borrarId }; evaluaciones.removeAll { it.gasolineraId == borrarId }; reportes.removeAll { it.gasolineraId == borrarId }; borrarId =
+                0; mensaje = "Estación eliminada."
+            }) { Text("Eliminar") }
+        },
+        dismissButton = { TextButton(onClick = { borrarId = 0 }) { Text("Cancelar") } })
+}
+
+@Composable
+fun Inicio(
+    es: List<Gasolinera>,
+    ev: List<Evaluacion>,
+    rep: List<Reporte>,
+) {
+
+    Spacer(Modifier.height(16.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Indicador("Estaciones", es.size.toString(), Modifier.weight(1f)); Indicador(
+        "Activas",
+        es.count { it.activa }.toString(),
+        Modifier.weight(1f)
+    )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Indicador("Evaluaciones", ev.size.toString(), Modifier.weight(1f)); Indicador(
+        "Reportes",
+        rep.size.toString(),
+        Modifier.weight(1f)
+    )
+    }
+
+}
+
+@Composable
+fun Indicador(t: String, v: String, m: Modifier = Modifier) {
+    Card(m.padding(bottom = 8.dp)) {
+        Column(Modifier.padding(14.dp)) {
+            Text(t); Text(
+            v,
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold
+        )
+        }
+    }
+}
+
+@Composable
+fun Formulario(
+    es: MutableList<Gasolinera>,
+    id: Int,
+    onSave: (String) -> Unit,
+    onCancel: () -> Unit
+) {
+    val actual = es.firstOrNull { it.id == id }
+    var nombre by remember(id) { mutableStateOf(actual?.nombre ?: "") };
+    var marca by remember(id) { mutableStateOf(actual?.marca ?: "") }
+    var direccion by remember(id) { mutableStateOf(actual?.direccion ?: "") };
+    var municipio by remember(id) { mutableStateOf(actual?.municipio ?: "Zitacuaro") }
+    var regular by remember(id) { mutableStateOf(actual?.regular?.toString() ?: "") };
+    var premium by remember(id) { mutableStateOf(actual?.premium?.toString() ?: "") }
+    var diesel by remember(id) { mutableStateOf(actual?.diesel?.toString() ?: "") };
+    var desvio by remember(id) { mutableStateOf(actual?.desvio?.toString() ?: "0") }
+    var activa by remember(id) { mutableStateOf(actual?.activa ?: true) }
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            if (id == 0) "Nueva gasolinera" else "Editar gasolinera",
+            style = MaterialTheme.typography.titleLarge
+        )
+        Campo("Nombre *", nombre) { nombre = it };
+        Campo("Marca", marca) { marca = it };
+        Campo("Direccion *", direccion) { direccion = it };
+        Campo("Municipio *", municipio) { municipio = it }
+        Campo("Precio regular ($/L)", regular) { regular = it };
+        Campo("Precio premium ($/L)", premium) { premium = it };
+        Campo("Precio diesel ($/L)", diesel) { diesel = it };
+        Campo("Desvío de ida (km)", desvio) { desvio = it }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(activa, { activa = it });
+            Text("Estación activa")
+        }
+        Button(onClick = {
+            val r = regular.toDoubleOrNull();
+            val p = premium.toDoubleOrNull();
+            val d = diesel.toDoubleOrNull();
+            val km = desvio.toDoubleOrNull()
+            when {
+                nombre.isBlank() || direccion.isBlank() || municipio.isBlank() -> onSave("Completa nombre, direccion y municipio.")
+                km == null || km < 0 -> onSave("El desvio debe ser un número mayor o igual a cero.")
+                listOf(
+                    regular,
+                    premium,
+                    diesel
+                ).any { it.isNotBlank() && (it.toDoubleOrNull() == null || it.toDoubleOrNull()!! <= 0) } -> onSave(
+                    "Los precios deben ser mayores que cero."
+                )
+
+                r == null && p == null && d == null -> onSave("Registra al menos un combustible con precio valido.")
+                id == 0 && es.size >= 30 -> onSave("Capacidad maxima de 30 estaciones alcanzada.")
+                else -> {
+                    if (actual == null) es.add(Gasolinera((es.maxOfOrNull { it.id } ?: 0) + 1,
+                        nombre.trim(),
+                        marca.trim(),
+                        direccion.trim(),
+                        municipio.trim(),
+                        r,
+                        p,
+                        d,
+                        km,
+                        activa))
+                    else {
+                        actual.nombre = nombre.trim(); actual.marca =
+                            marca.trim(); actual.direccion = direccion.trim(); actual.municipio =
+                            municipio.trim(); actual.regular = r; actual.premium =
+                            p; actual.diesel = d; actual.desvio = km; actual.activa = activa
+                    }
+                    onSave("Guardado correctamente.")
+                }
+            }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Guardar") }
+        OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
+    }
+}
+
+@Composable
+fun Campo(label: String, value: String, change: (String) -> Unit) {
+    OutlinedTextField(
+        value,
+        change,
+        label = { Text(label) },
+        modifier = Modifier.fillMaxWidth(),
+        singleLine = true
+    )
+}
+
+@Composable
+fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
+    SelectorCombustible(tipo, setTipo)
+    val activos = es.filter { it.activa && it.precio(tipo) != null }
+    val orden = activos.sortedBy { it.precio(tipo) }
+    val precios = activos.mapNotNull { it.precio(tipo) }
+    if (precios.isEmpty()) Text("No hay precios disponibles.") else {
+        Text("Mínimo: ${precio(precios.minOrNull())} · Máximo: ${precio(precios.maxOrNull())}")
+        Text("Promedio: ${precio(precios.average())}")
+        LazyColumn {
+            items(orden) { e ->
+                ListItem(
+                    headlineContent = { Text(e.nombre) },
+                    supportingContent = { Text("${precio(e.precio(tipo))} por litro") },
+                    trailingContent = {
+                        if (e.precio(tipo) == precios.minOrNull()) Text(
+                            "MÍNIMO",
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    })
+            }
+        }
+    }
+}
+
+@Composable
+fun Servicio(es: List<Gasolinera>, ev: MutableList<Evaluacion>, aviso: (String) -> Unit) {
+    var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") };
+    var at by remember { mutableStateOf("5") };
+    var lim by remember { mutableStateOf("5") };
+    var rap by remember { mutableStateOf("5") };
+    var comentario by remember { mutableStateOf("") }
+    Text("Evaluaciones de servicio", style = MaterialTheme.typography.titleLarge)
+    if (es.isEmpty()) Text("Registra una estación primero.") else {
+        SelectorEstacion(es, id) { id = it }
+        Campo("Atención (1 a 5)", at) { at = it }; Campo("Limpieza (1 a 5)", lim) {
+            lim = it
+        }; Campo("Rapidez (1 a 5)", rap) { rap = it }; Campo(
+            "Comentario (opcional)",
+            comentario
+        ) { comentario = it }
+        Button(onClick = {
+            val a = at.toIntOrNull();
+            val l = lim.toIntOrNull();
+            val r =
+                rap.toIntOrNull(); if (a == null || a !in 1..5 || l == null || l !in 1..5 || r == null || r !in 1..5 || es.none { it.id == id.toIntOrNull() }) aviso(
+            "Usa una estación y calificaciones de 1 a 5."
+        ) else {
+            ev.add(
+                Evaluacion(
+                    id.toInt(),
+                    a!!,
+                    l!!,
+                    r!!,
+                    comentario
+                )
+            ); aviso("Evaluación registrada.")
+        }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Registrar evaluación") }
+    }
+    Spacer(Modifier.height(8.dp)); es.forEach { e ->
+        val lista = ev.filter { it.gasolineraId == e.id }; Text(
+        "${e.nombre}: ${
+            if (lista.isEmpty()) "Sin evaluaciones" else "${
+                String.format(
+                    Locale.US,
+                    "%.2f",
+                    lista.map { it.promedio }.average()
+                )
+            }/5 (${lista.size})"
+        }"
+    )
+    }
+}
+
+@Composable
+fun Saturacion(es: List<Gasolinera>, rep: MutableList<Reporte>, aviso: (String) -> Unit) {
+    var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") };
+    var veh by remember { mutableStateOf("0") };
+    var espera by remember { mutableStateOf("0") }
+    Text("Reporte manual de saturación", style = MaterialTheme.typography.titleLarge)
+    if (es.isEmpty()) Text("Registra una estación primero.") else {
+        SelectorEstacion(es, id) { id = it }; Campo("Vehículos en espera", veh) { veh = it }; Campo(
+            "Espera estimada (minutos)",
+            espera
+        ) { espera = it }
+        Button(onClick = {
+            val v = veh.toIntOrNull();
+            val m =
+                espera.toIntOrNull(); if (v == null || m == null || v < 0 || m < 0) aviso("Ingresa cantidades válidas, mayores o iguales a cero.") else {
+            rep.add(
+                Reporte(
+                    id.toInt(),
+                    v,
+                    m,
+                    "02/11/2026 (captura manual)"
+                )
+            ); aviso("Reporte agregado.")
+        }
+        }, modifier = Modifier.fillMaxWidth()) { Text("Registrar reporte") }
+    }
+    Spacer(Modifier.height(8.dp)); es.forEach { e ->
+        val r = rep.lastOrNull { it.gasolineraId == e.id }; Text(
+        "${e.nombre}: ${
+            if (r == null) "Sin reporte" else "${
+                nivel(
+                    r.vehiculos
+                )
+            } · ${r.vehiculos} vehículos · ${r.espera} min · ${r.fecha}"
+        }"
+    )
+    }
+    Text(
+        "Los reportes son observaciones manuales, no mediciones en vivo.",
+        style = MaterialTheme.typography.bodySmall
+    )
+}
+
+@Composable
+fun Calculadora(
+    es: List<Gasolinera>,
+    tipo: String,
+    setTipo: (String) -> Unit,
+    litros: String,
+    setLitros: (String) -> Unit,
+    rendimiento: String,
+    setRendimiento: (String) -> Unit
+) {
+    var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") }
+    Text(
+        "Calculadora de carga y desvío",
+        style = MaterialTheme.typography.titleLarge
+    ); SelectorCombustible(tipo, setTipo)
+    if (es.isEmpty()) Text("No hay estaciones registradas.") else SelectorEstacion(es, id) {
+        id = it
+    }
+    Campo("Litros", litros, setLitros); Campo(
+        "Rendimiento del vehículo (km/L)",
+        rendimiento,
+        setRendimiento
+    )
+    val e = es.firstOrNull { it.id == id.toIntOrNull() };
+    val p = e?.precio(tipo);
+    val l = litros.toDoubleOrNull();
+    val kmL = rendimiento.toDoubleOrNull()
+    if (e != null && p != null && l != null && l > 0) {
+        val carga = l * p; Text("Costo de carga: ${dinero(carga)}")
+        if (kmL != null && kmL > 0) {
+            val extra =
+                (e.desvio * 2 / kmL) * p; Text("Costo extra por desvío: ${dinero(extra)}"); Text(
+                "Costo total estimado: ${
+                    dinero(
+                        carga + extra
+                    )
+                }", fontWeight = FontWeight.Bold
+            )
+        } else Text("Ingresa un rendimiento mayor que cero para calcular el desvío.")
+    } else Text("Selecciona una estación con ese combustible e ingresa litros mayores que cero.")
+    Text(
+        "Estimación: considera desvío de ida y vuelta y rendimiento constante. No incluye desgaste, peajes ni valor del tiempo.",
+        style = MaterialTheme.typography.bodySmall
+    )
+}
+
+@Composable
+fun Recomendaciones(
+    es: List<Gasolinera>,
+    ev: List<Evaluacion>,
+    rep: List<Reporte>,
+    tipo: String,
+    setTipo: (String) -> Unit,
+    criterio: String,
+    setCriterio: (String) -> Unit,
+    litros: String,
+    rendimiento: String
+) {
+    SelectorCombustible(tipo, setTipo)
+    var criterioLocal by remember { mutableStateOf(criterio) }
+    Text("Criterio", fontWeight = FontWeight.Bold)
+    listOf(
+        "Menor precio",
+        "Menor costo estimado",
+        "Mejor atención",
+        "Menor espera"
+    ).forEach { item ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(
+                criterioLocal == item,
+                { criterioLocal = item; setCriterio(item) }); Text(item)
+        }
+    }
+    val l = litros.toDoubleOrNull() ?: 20.0;
+    val r = rendimiento.toDoubleOrNull() ?: 12.0
+    val candidatos = es.filter { it.activa && it.precio(tipo) != null }
+    val elegido = when (criterioLocal) {
+        "Menor precio" -> candidatos.minByOrNull { it.precio(tipo)!! }
+        "Menor costo estimado" -> if (r > 0) candidatos.minByOrNull {
+            l * it.precio(tipo)!! + (it.desvio * 2 / r) * it.precio(
+                tipo
+            )!!
+        } else null
+
+        "Mejor atencion" -> candidatos.maxByOrNull { e ->
+            ev.filter { it.gasolineraId == e.id }.map { it.promedio }.average()
+                .takeIf { it.isFinite() } ?: -1.0
+        }
+
+        else -> candidatos.minByOrNull { e ->
+            rep.lastOrNull { it.gasolineraId == e.id }?.espera ?: Int.MAX_VALUE
+        }
+    }
+    if (elegido == null || (criterioLocal == "Mejor atencion" && ev.none { it.gasolineraId == elegido.id }) || (criterioLocal == "Menor espera" && rep.none { it.gasolineraId == elegido.id })) Text(
+        "No hay datos suficientes para recomendar una estacion con este criterio."
+    )
+    else {
+        Text(
+            "Estacion sugerida: ${elegido.nombre}",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold
+        ); Text(
+            when (criterioLocal) {
+                "Menor precio" -> "Tiene el menor precio de ${tipo.lowercase()}: ${
+                    precio(
+                        elegido.precio(
+                            tipo
+                        )
+                    )
+                }/L."; "Menor costo estimado" -> "Su costo estimado de carga y desvío es ${
+                dinero(
+                    l * elegido.precio(
+                        tipo
+                    )!! + (elegido.desvio * 2 / r) * elegido.precio(tipo)!!
+                )
+            }."; "Mejor atencionn" -> "Su promedio de servicio es ${
+                String.format(
+                    Locale.US,
+                    "%.2f",
+                    ev.filter { it.gasolineraId == elegido.id }.map { it.promedio }.average()
+                )
+            }/5."; else -> "Su ultimo reporte indica ${rep.last { it.gasolineraId == elegido.id }.espera} minutos de espera."
+            }
+        )
+    }
+}
+
+@Composable
+fun SelectorCombustible(tipo: String, set: (String) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(
+            "Regular",
+            "Premium",
+            "Diésel"
+        ).forEach { FilterChip(selected = tipo == it, onClick = { set(it) }, label = { Text(it) }) }
+    }
+}
+
+@Composable
+fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
+    var expand by remember { mutableStateOf(false) }; Box {
+        OutlinedButton(
+            onClick = {
+                expand = true
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                es.firstOrNull { it.id == id.toIntOrNull() }?.nombre ?: "Seleccionar estación"
+            )
+        }; DropdownMenu(
+        expand,
+        { expand = false }) {
+        es.forEach {
+            DropdownMenuItem(
+                text = { Text(it.nombre) },
+                onClick = { set(it.id.toString()); expand = false })
+        }
+    }
+    }
+}
+
+fun Gasolinera.precio(tipo: String): Double? = when (tipo) {
+    "Regular" -> regular; "Premium" -> premium; else -> diesel
+}
+
+fun precio(v: Double?): String = v?.let { "$" + String.format(Locale.US, "%.2f", it) } ?: "—"
+fun dinero(v: Double) = "$" + String.format(Locale.US, "%.2f MXN", v)
+fun nivel(v: Int) = when (v) {
+    in 0..2 -> "Baja"; in 3..5 -> "Media"; else -> "Alta"
+}
+
+fun icono(s: String) = when (s) {
+    "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; else -> Icons.Default.Recommend
+}
