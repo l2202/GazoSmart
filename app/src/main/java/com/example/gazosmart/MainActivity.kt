@@ -18,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
+import com.example.gazosmart.model.Gasolinera
+import com.example.gazosmart.model.Evaluacion
+import com.example.gazosmart.model.Reporte
 
 
 class MainActivity : ComponentActivity() {
