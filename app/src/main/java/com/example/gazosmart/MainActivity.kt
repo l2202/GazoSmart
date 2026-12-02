@@ -196,10 +196,59 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     "Registro / edición" -> Formulario(
                         estaciones,
                         editId,
+
                         onSave = {
-                            mensaje = it; if (it.startsWith("Guardado")) pantalla = "Catálogo"
+                            mensaje = it
                         },
-                        onCancel = { pantalla = "Catálogo" })
+                        onCancel = {
+                            pantalla = "Catálogo"
+                        },
+
+                        guardar = { gasolinera ->
+                            corrutina.launch {
+                                try {
+                                    if (gasolinera.id == 0) {
+                                        repositorio.registrarGasolinera(gasolinera)
+                                        mensaje = "Gasolinera registrada correctamente."
+                                    } else {
+                                        val actualizado =
+                                            repositorio.actualizarGasolinera(gasolinera)
+                                        if (!actualizado) {
+                                            throw IllegalStateException(
+                                                "No se encontró la gasolinera."
+                                            )
+                                        }
+
+                                        mensaje = "Gasolinera actualizada correctamente."
+                                    }
+
+                                    cargarDatos()
+
+                                    pantalla = "Catálogo"
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (error: CancellationException) {
+
+                                    throw error
+
+                                } catch (error: Exception) {
+
+                                    mensaje = error.message ?: "Error al guardar."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
 
                     "Comparador" -> Comparador(estaciones, combustible, { combustible = it })
                     "Servicio" -> Servicio(estaciones, evaluaciones, { mensaje = it })
@@ -286,10 +335,11 @@ fun Indicador(t: String, v: String, m: Modifier = Modifier) {
 
 @Composable
 fun Formulario(
-    es: MutableList<Gasolinera>,
+    es: List<Gasolinera>,
     id: Int,
     onSave: (String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    guardar: (Gasolinera) -> Unit
 ) {
     val actual = es.firstOrNull { it.id == id }
     var nombre by remember(id) { mutableStateOf(actual?.nombre ?: "") };
@@ -323,45 +373,90 @@ fun Formulario(
             Checkbox(activa, { activa = it });
             Text("Estación activa")
         }
-        Button(onClick = {
-            val r = regular.toDoubleOrNull();
-            val p = premium.toDoubleOrNull();
-            val d = diesel.toDoubleOrNull();
-            val km = desvio.toDoubleOrNull()
-            when {
-                nombre.isBlank() || direccion.isBlank() || municipio.isBlank() -> onSave("Completa nombre, direccion y municipio.")
-                km == null || km < 0 -> onSave("El desvio debe ser un número mayor o igual a cero.")
-                listOf(
-                    regular,
-                    premium,
-                    diesel
-                ).any { it.isNotBlank() && (it.toDoubleOrNull() == null || it.toDoubleOrNull()!! <= 0) } -> onSave(
-                    "Los precios deben ser mayores que cero."
-                )
+        Button(
+            onClick = {
 
-                r == null && p == null && d == null -> onSave("Registra al menos un combustible con precio valido.")
-                id == 0 && es.size >= 30 -> onSave("Capacidad maxima de 30 estaciones alcanzada.")
-                else -> {
-                    if (actual == null) es.add(Gasolinera((es.maxOfOrNull { it.id } ?: 0) + 1,
-                        nombre.trim(),
-                        marca.trim(),
-                        direccion.trim(),
-                        municipio.trim(),
-                        r,
-                        p,
-                        d,
-                        km,
-                        activa))
-                    else {
-                        actual.nombre = nombre.trim(); actual.marca =
-                            marca.trim(); actual.direccion = direccion.trim(); actual.municipio =
-                            municipio.trim(); actual.regular = r; actual.premium =
-                            p; actual.diesel = d; actual.desvio = km; actual.activa = activa
+                val precioRegular = regular.toDoubleOrNull()
+                val precioPremium = premium.toDoubleOrNull()
+                val precioDiesel = diesel.toDoubleOrNull()
+                val kilometros = desvio.toDoubleOrNull()
+
+                when {
+
+                    nombre.isBlank() ||
+                            marca.isBlank() ||
+                            direccion.isBlank() ||
+                            municipio.isBlank() -> {
+
+                        onSave("Completa los campos obligatorios.")
                     }
-                    onSave("Guardado correctamente.")
+
+                    kilometros == null ||
+                            !kilometros.isFinite() ||
+                            kilometros < 0 -> {
+
+                        onSave("Ingresa un desvío válido.")
+                    }
+
+                    regular.isNotBlank() &&
+                            (precioRegular == null ||
+                                    !precioRegular.isFinite() ||
+                                    precioRegular <= 0) -> {
+
+                        onSave("El precio regular no es válido.")
+                    }
+
+                    premium.isNotBlank() &&
+                            (precioPremium == null ||
+                                    !precioPremium.isFinite() ||
+                                    precioPremium <= 0) -> {
+
+                        onSave("El precio premium no es válido.")
+                    }
+
+                    diesel.isNotBlank() &&
+                            (precioDiesel == null ||
+                                    !precioDiesel.isFinite() ||
+                                    precioDiesel <= 0) -> {
+
+                        onSave("El precio del diésel no es válido.")
+                    }
+
+                    precioRegular == null &&
+                            precioPremium == null &&
+                            precioDiesel == null -> {
+
+                        onSave("Registra al menos un combustible.")
+                    }
+
+                    id == 0 && es.size >= 30 -> {
+
+                        onSave("Capacidad máxima de 30 estaciones.")
+                    }
+
+                    else -> {
+
+                        val gasolinera = Gasolinera(
+                            id = id,
+                            nombre = nombre.trim(),
+                            marca = marca.trim(),
+                            direccion = direccion.trim(),
+                            municipio = municipio.trim(),
+                            regular = precioRegular,
+                            premium = precioPremium,
+                            diesel = precioDiesel,
+                            desvio = kilometros,
+                            activa = activa
+                        )
+
+                        guardar(gasolinera)
+                    }
                 }
-            }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Guardar") }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Guardar")
+        }
         OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
     }
 }
