@@ -21,12 +21,43 @@ import java.util.Locale
 import com.example.gazosmart.model.Gasolinera
 import com.example.gazosmart.model.Evaluacion
 import com.example.gazosmart.model.Reporte
-
+import android.widget.Toast
+import androidx.room.Room
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.example.gazosmart.data.GazoSmartRepository
+import com.example.gazosmart.data.room.GazoSmartDatabase
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private var baseDatos: GazoSmartDatabase? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { GazoSmartApp() }
+
+        if (baseDatos == null) {
+
+            baseDatos = Room.databaseBuilder(
+                applicationContext,
+                GazoSmartDatabase::class.java,
+                "gazosmart.db"
+            ).build()
+        }
+
+        val bd = requireNotNull(baseDatos)
+
+        val repositorio = GazoSmartRepository(
+            bd.gasolineraDao(),
+            bd.evaluacionDao(),
+            bd.reporteDao()
+        )
+
+        setContent {
+            GazoSmartApp(repositorio)
+        }
     }
 }
 
@@ -43,58 +74,40 @@ private val pantallas = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GazoSmartApp() {
+fun GazoSmartApp(repositorio: GazoSmartRepository) {
     val estaciones = remember {
-        mutableStateListOf(
-            Gasolinera(
-                1,
-                "Estación A",
-                "Pemex",
-                "Av. Principal 100",
-                "Morelia",
-                23.20,
-                24.80,
-                24.10,
-                6.0
-            ),
-            Gasolinera(
-                2,
-                "Estación B",
-                "Mobil",
-                "Calz. Norte 25",
-                "Morelia",
-                23.70,
-                25.10,
-                24.50,
-                1.0
-            ),
-            Gasolinera(
-                3,
-                "Estación C",
-                "BP",
-                "Blvd. Centro 50",
-                "Morelia",
-                24.10,
-                25.30,
-                24.90,
-                2.0
-            )
-        )
+        mutableStateListOf<Gasolinera>()
     }
     val evaluaciones = remember {
-        mutableStateListOf(
-            Evaluacion(2, 5, 4, 5, "Buena atencion"),
-            Evaluacion(2, 4, 4, 4, "el gasero esta guapo"),
-            Evaluacion(3, 5, 5, 4, "huele chido")
-        )
+        mutableStateListOf<Evaluacion>()
     }
     val reportes = remember {
-        mutableStateListOf(
-            Reporte(1, 5, 15, "02/11/2026 10:30"),
-            Reporte(2, 2, 3, "02/11/2026 10:35"),
-            Reporte(3, 0, 0, "02/11/2026 10:40")
-        )
+        mutableStateListOf<Reporte>()
     }
+
+    val corrutina = rememberCoroutineScope()
+    val contexto = LocalContext.current
+    suspend fun cargarDatos() {
+
+        val listaGasolineras = repositorio.listarGasolineras()
+        val listaEvaluaciones = repositorio.listarEvaluaciones()
+        val listaReportes = repositorio.listarReportes()
+
+        estaciones.clear()
+        estaciones.addAll(listaGasolineras)
+
+        evaluaciones.clear()
+        evaluaciones.addAll(listaEvaluaciones)
+
+        reportes.clear()
+        reportes.addAll(listaReportes.sortedBy { it.id })
+    }
+
+    //cargar datos al incio
+    LaunchedEffect(Unit) {
+        cargarDatos()
+    }
+
     var pantalla by remember { mutableStateOf("Inicio") }
     var drawer by remember { mutableStateOf(false) }
     var editId by remember { mutableIntStateOf(0) }
