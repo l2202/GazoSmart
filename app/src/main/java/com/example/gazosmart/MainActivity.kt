@@ -18,12 +18,48 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-
+import com.example.gazosmart.model.Gasolinera
+import com.example.gazosmart.model.Evaluacion
+import com.example.gazosmart.model.Reporte
+import android.widget.Toast
+import androidx.room.Room
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import com.example.gazosmart.data.GazoSmartRepository
+import com.example.gazosmart.data.room.GazoSmartDatabase
+import java.text.SimpleDateFormat
+import java.util.Date
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        private var baseDatos: GazoSmartDatabase? = null
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { GazoSmartApp() }
+
+        if (baseDatos == null) {
+
+            baseDatos = Room.databaseBuilder(
+                applicationContext,
+                GazoSmartDatabase::class.java,
+                "gazosmart.db"
+            ).build()
+        }
+
+        val bd = requireNotNull(baseDatos)
+
+        val repositorio = GazoSmartRepository(
+            bd.gasolineraDao(),
+            bd.evaluacionDao(),
+            bd.reporteDao()
+        )
+
+        setContent {
+            GazoSmartApp(repositorio)
+        }
     }
 }
 
@@ -40,58 +76,40 @@ private val pantallas = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GazoSmartApp() {
+fun GazoSmartApp(repositorio: GazoSmartRepository) {
     val estaciones = remember {
-        mutableStateListOf(
-            Gasolinera(
-                1,
-                "Estación A",
-                "Pemex",
-                "Av. Principal 100",
-                "Morelia",
-                23.20,
-                24.80,
-                24.10,
-                6.0
-            ),
-            Gasolinera(
-                2,
-                "Estación B",
-                "Mobil",
-                "Calz. Norte 25",
-                "Morelia",
-                23.70,
-                25.10,
-                24.50,
-                1.0
-            ),
-            Gasolinera(
-                3,
-                "Estación C",
-                "BP",
-                "Blvd. Centro 50",
-                "Morelia",
-                24.10,
-                25.30,
-                24.90,
-                2.0
-            )
-        )
+        mutableStateListOf<Gasolinera>()
     }
     val evaluaciones = remember {
-        mutableStateListOf(
-            Evaluacion(2, 5, 4, 5, "Buena atencion"),
-            Evaluacion(2, 4, 4, 4, "el gasero esta guapo"),
-            Evaluacion(3, 5, 5, 4, "huele chido")
-        )
+        mutableStateListOf<Evaluacion>()
     }
     val reportes = remember {
-        mutableStateListOf(
-            Reporte(1, 5, 15, "02/11/2026 10:30"),
-            Reporte(2, 2, 3, "02/11/2026 10:35"),
-            Reporte(3, 0, 0, "02/11/2026 10:40")
-        )
+        mutableStateListOf<Reporte>()
     }
+
+    val corrutina = rememberCoroutineScope()
+    val contexto = LocalContext.current
+    suspend fun cargarDatos() {
+
+        val listaGasolineras = repositorio.listarGasolineras()
+        val listaEvaluaciones = repositorio.listarEvaluaciones()
+        val listaReportes = repositorio.listarReportes()
+
+        estaciones.clear()
+        estaciones.addAll(listaGasolineras)
+
+        evaluaciones.clear()
+        evaluaciones.addAll(listaEvaluaciones)
+
+        reportes.clear()
+        reportes.addAll(listaReportes.sortedBy { it.id })
+    }
+
+    //cargar datos al incio
+    LaunchedEffect(Unit) {
+        cargarDatos()
+    }
+
     var pantalla by remember { mutableStateOf("Inicio") }
     var drawer by remember { mutableStateOf(false) }
     var editId by remember { mutableIntStateOf(0) }
@@ -180,14 +198,162 @@ fun GazoSmartApp() {
                     "Registro / edición" -> Formulario(
                         estaciones,
                         editId,
+
                         onSave = {
-                            mensaje = it; if (it.startsWith("Guardado")) pantalla = "Catálogo"
+                            mensaje = it
                         },
-                        onCancel = { pantalla = "Catálogo" })
+                        onCancel = {
+                            pantalla = "Catálogo"
+                        },
+
+                        guardar = { gasolinera ->
+                            corrutina.launch {
+                                try {
+                                    if (gasolinera.id == 0) {
+                                        repositorio.registrarGasolinera(gasolinera)
+                                        mensaje = "Gasolinera registrada correctamente."
+                                    } else {
+                                        val actualizado =
+                                            repositorio.actualizarGasolinera(gasolinera)
+                                        if (!actualizado) {
+                                            throw IllegalStateException(
+                                                "No se encontró la gasolinera."
+                                            )
+                                        }
+
+                                        mensaje = "Gasolinera actualizada correctamente."
+                                    }
+
+                                    cargarDatos()
+
+                                    pantalla = "Catálogo"
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (error: CancellationException) {
+
+                                    throw error
+
+                                } catch (error: Exception) {
+
+                                    mensaje = error.message ?: "Error al guardar."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
 
                     "Comparador" -> Comparador(estaciones, combustible, { combustible = it })
-                    "Servicio" -> Servicio(estaciones, evaluaciones, { mensaje = it })
-                    "Saturación" -> Saturacion(estaciones, reportes, { mensaje = it })
+                    "Servicio" -> Servicio(
+                        estaciones,
+                        evaluaciones,
+                        aviso = {
+
+                            mensaje = it
+
+                            Toast.makeText(
+                                contexto,
+                                mensaje,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+
+                        registrar = { evaluacion ->
+
+                            corrutina.launch {
+
+                                try {
+
+                                    repositorio.registrarEvaluacion(evaluacion)
+
+                                    cargarDatos()
+
+                                    mensaje = "Evaluación registrada correctamente."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (error: CancellationException) {
+
+                                    throw error
+
+                                } catch (error: Exception) {
+
+                                    mensaje = error.message
+                                        ?: "Error al registrar la evaluación."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
+                    "Saturación" -> Saturacion(
+                        estaciones,
+                        reportes,
+
+                        aviso = {
+
+                            mensaje = it
+
+                            Toast.makeText(
+                                contexto,
+                                mensaje,
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+
+                        registrar = { reporte ->
+
+                            corrutina.launch {
+
+                                try {
+
+                                    repositorio.registrarReporte(reporte)
+
+                                    cargarDatos()
+
+                                    mensaje = "Reporte registrado correctamente."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+
+                                } catch (error: CancellationException) {
+
+                                    throw error
+
+                                } catch (error: Exception) {
+
+                                    mensaje = error.message
+                                        ?: "Error al registrar el reporte."
+
+                                    Toast.makeText(
+                                        contexto,
+                                        mensaje,
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    )
                     "Calculadora" -> Calculadora(
                         estaciones,
                         combustible,
@@ -217,17 +383,98 @@ fun GazoSmartApp() {
             }
         }
     }
-    if (borrarId != 0) AlertDialog(
-        onDismissRequest = { borrarId = 0 },
-        title = { Text("Eliminar estación") },
-        text = { Text("¿Deseas eliminar esta estación y sus evaluaciones y reportes asociados?") },
-        confirmButton = {
-            TextButton(onClick = {
-                estaciones.removeAll { it.id == borrarId }; evaluaciones.removeAll { it.gasolineraId == borrarId }; reportes.removeAll { it.gasolineraId == borrarId }; borrarId =
-                0; mensaje = "Estación eliminada."
-            }) { Text("Eliminar") }
-        },
-        dismissButton = { TextButton(onClick = { borrarId = 0 }) { Text("Cancelar") } })
+    if (borrarId != 0) {
+
+        AlertDialog(
+
+            onDismissRequest = {
+                borrarId = 0
+            },
+
+            title = {
+                Text("Eliminar gasolinera")
+            },
+
+            text = {
+                Text(
+                    "¿Estás seguro de eliminar esta gasolinera? " +
+                            "También se eliminarán sus evaluaciones y reportes."
+                )
+            },
+
+            confirmButton = {
+
+                TextButton(
+                    onClick = {
+
+                        val idEliminar = borrarId
+                        borrarId = 0
+
+                        corrutina.launch {
+
+                            try {
+
+                                val gasolinera =
+                                    repositorio.buscarGasolinera(idEliminar)
+
+                                if (gasolinera != null) {
+
+                                    val eliminado =
+                                        repositorio.eliminarGasolinera(gasolinera)
+
+                                    if (eliminado) {
+
+                                        cargarDatos()
+
+                                        mensaje = "Gasolinera eliminada correctamente."
+
+                                    } else {
+
+                                        mensaje = "No se pudo eliminar la gasolinera."
+                                    }
+
+                                } else {
+
+                                    mensaje = "Gasolinera no encontrada."
+                                }
+
+                                Toast.makeText(
+                                    contexto,
+                                    mensaje,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+
+                            } catch (error: CancellationException) {
+
+                                throw error
+
+                            } catch (error: Exception) {
+
+                                Toast.makeText(
+                                    contexto,
+                                    "Error al eliminar la gasolinera.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    }
+                ) {
+                    Text("Eliminar")
+                }
+            },
+
+            dismissButton = {
+
+                TextButton(
+                    onClick = {
+                        borrarId = 0
+                    }
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -270,10 +517,11 @@ fun Indicador(t: String, v: String, m: Modifier = Modifier) {
 
 @Composable
 fun Formulario(
-    es: MutableList<Gasolinera>,
+    es: List<Gasolinera>,
     id: Int,
     onSave: (String) -> Unit,
-    onCancel: () -> Unit
+    onCancel: () -> Unit,
+    guardar: (Gasolinera) -> Unit
 ) {
     val actual = es.firstOrNull { it.id == id }
     var nombre by remember(id) { mutableStateOf(actual?.nombre ?: "") };
@@ -307,45 +555,90 @@ fun Formulario(
             Checkbox(activa, { activa = it });
             Text("Estación activa")
         }
-        Button(onClick = {
-            val r = regular.toDoubleOrNull();
-            val p = premium.toDoubleOrNull();
-            val d = diesel.toDoubleOrNull();
-            val km = desvio.toDoubleOrNull()
-            when {
-                nombre.isBlank() || direccion.isBlank() || municipio.isBlank() -> onSave("Completa nombre, direccion y municipio.")
-                km == null || km < 0 -> onSave("El desvio debe ser un número mayor o igual a cero.")
-                listOf(
-                    regular,
-                    premium,
-                    diesel
-                ).any { it.isNotBlank() && (it.toDoubleOrNull() == null || it.toDoubleOrNull()!! <= 0) } -> onSave(
-                    "Los precios deben ser mayores que cero."
-                )
+        Button(
+            onClick = {
 
-                r == null && p == null && d == null -> onSave("Registra al menos un combustible con precio valido.")
-                id == 0 && es.size >= 30 -> onSave("Capacidad maxima de 30 estaciones alcanzada.")
-                else -> {
-                    if (actual == null) es.add(Gasolinera((es.maxOfOrNull { it.id } ?: 0) + 1,
-                        nombre.trim(),
-                        marca.trim(),
-                        direccion.trim(),
-                        municipio.trim(),
-                        r,
-                        p,
-                        d,
-                        km,
-                        activa))
-                    else {
-                        actual.nombre = nombre.trim(); actual.marca =
-                            marca.trim(); actual.direccion = direccion.trim(); actual.municipio =
-                            municipio.trim(); actual.regular = r; actual.premium =
-                            p; actual.diesel = d; actual.desvio = km; actual.activa = activa
+                val precioRegular = regular.toDoubleOrNull()
+                val precioPremium = premium.toDoubleOrNull()
+                val precioDiesel = diesel.toDoubleOrNull()
+                val kilometros = desvio.toDoubleOrNull()
+
+                when {
+
+                    nombre.isBlank() ||
+                            marca.isBlank() ||
+                            direccion.isBlank() ||
+                            municipio.isBlank() -> {
+
+                        onSave("Completa los campos obligatorios.")
                     }
-                    onSave("Guardado correctamente.")
+
+                    kilometros == null ||
+                            !kilometros.isFinite() ||
+                            kilometros < 0 -> {
+
+                        onSave("Ingresa un desvío válido.")
+                    }
+
+                    regular.isNotBlank() &&
+                            (precioRegular == null ||
+                                    !precioRegular.isFinite() ||
+                                    precioRegular <= 0) -> {
+
+                        onSave("El precio regular no es válido.")
+                    }
+
+                    premium.isNotBlank() &&
+                            (precioPremium == null ||
+                                    !precioPremium.isFinite() ||
+                                    precioPremium <= 0) -> {
+
+                        onSave("El precio premium no es válido.")
+                    }
+
+                    diesel.isNotBlank() &&
+                            (precioDiesel == null ||
+                                    !precioDiesel.isFinite() ||
+                                    precioDiesel <= 0) -> {
+
+                        onSave("El precio del diésel no es válido.")
+                    }
+
+                    precioRegular == null &&
+                            precioPremium == null &&
+                            precioDiesel == null -> {
+
+                        onSave("Registra al menos un combustible.")
+                    }
+
+                    id == 0 && es.size >= 30 -> {
+
+                        onSave("Capacidad máxima de 30 estaciones.")
+                    }
+
+                    else -> {
+
+                        val gasolinera = Gasolinera(
+                            id = id,
+                            nombre = nombre.trim(),
+                            marca = marca.trim(),
+                            direccion = direccion.trim(),
+                            municipio = municipio.trim(),
+                            regular = precioRegular,
+                            premium = precioPremium,
+                            diesel = precioDiesel,
+                            desvio = kilometros,
+                            activa = activa
+                        )
+
+                        guardar(gasolinera)
+                    }
                 }
-            }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Guardar") }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Guardar")
+        }
         OutlinedButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancelar") }
     }
 }
@@ -387,7 +680,7 @@ fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
 }
 
 @Composable
-fun Servicio(es: List<Gasolinera>, ev: MutableList<Evaluacion>, aviso: (String) -> Unit) {
+fun Servicio(es: List<Gasolinera>, ev: List<Evaluacion>, aviso: (String) -> Unit, registrar: (Evaluacion) -> Unit) {
     var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") };
     var at by remember { mutableStateOf("5") };
     var lim by remember { mutableStateOf("5") };
@@ -402,24 +695,44 @@ fun Servicio(es: List<Gasolinera>, ev: MutableList<Evaluacion>, aviso: (String) 
             "Comentario (opcional)",
             comentario
         ) { comentario = it }
-        Button(onClick = {
-            val a = at.toIntOrNull();
-            val l = lim.toIntOrNull();
-            val r =
-                rap.toIntOrNull(); if (a == null || a !in 1..5 || l == null || l !in 1..5 || r == null || r !in 1..5 || es.none { it.id == id.toIntOrNull() }) aviso(
-            "Usa una estación y calificaciones de 1 a 5."
-        ) else {
-            ev.add(
-                Evaluacion(
-                    id.toInt(),
-                    a!!,
-                    l!!,
-                    r!!,
-                    comentario
-                )
-            ); aviso("Evaluación registrada.")
+        Button(
+            onClick = {
+
+                val atencion = at.toIntOrNull()
+                val limpieza = lim.toIntOrNull()
+                val rapidez = rap.toIntOrNull()
+                val idGasolinera = id.toIntOrNull()
+
+                if (
+                    atencion == null || atencion !in 1..5 ||
+                    limpieza == null || limpieza !in 1..5 ||
+                    rapidez == null || rapidez !in 1..5 ||
+                    idGasolinera == null ||
+                    es.none { it.id == idGasolinera }
+                ) {
+
+                    aviso(
+                        "Selecciona una gasolinera e ingresa " +
+                                "calificaciones entre 1 y 5."
+                    )
+
+                } else {
+
+                    val evaluacion = Evaluacion(
+                        gasolineraId = idGasolinera,
+                        atencion = atencion,
+                        limpieza = limpieza,
+                        rapidez = rapidez,
+                        comentario = comentario
+                    )
+
+                    registrar(evaluacion)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Registrar evaluación")
         }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Registrar evaluación") }
     }
     Spacer(Modifier.height(8.dp)); es.forEach { e ->
         val lista = ev.filter { it.gasolineraId == e.id }; Text(
@@ -437,7 +750,7 @@ fun Servicio(es: List<Gasolinera>, ev: MutableList<Evaluacion>, aviso: (String) 
 }
 
 @Composable
-fun Saturacion(es: List<Gasolinera>, rep: MutableList<Reporte>, aviso: (String) -> Unit) {
+fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit,  registrar: (Reporte) -> Unit) {
     var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") };
     var veh by remember { mutableStateOf("0") };
     var espera by remember { mutableStateOf("0") }
@@ -447,20 +760,45 @@ fun Saturacion(es: List<Gasolinera>, rep: MutableList<Reporte>, aviso: (String) 
             "Espera estimada (minutos)",
             espera
         ) { espera = it }
-        Button(onClick = {
-            val v = veh.toIntOrNull();
-            val m =
-                espera.toIntOrNull(); if (v == null || m == null || v < 0 || m < 0) aviso("Ingresa cantidades válidas, mayores o iguales a cero.") else {
-            rep.add(
-                Reporte(
-                    id.toInt(),
-                    v,
-                    m,
-                    "02/11/2026 (captura manual)"
-                )
-            ); aviso("Reporte agregado.")
+        Button(
+            onClick = {
+
+                val vehiculos = veh.toIntOrNull()
+                val minutos = espera.toIntOrNull()
+                val idGasolinera = id.toIntOrNull()
+
+                if (
+                    vehiculos == null || vehiculos < 0 ||
+                    minutos == null || minutos < 0 ||
+                    idGasolinera == null ||
+                    es.none { it.id == idGasolinera }
+                ) {
+
+                    aviso("Selecciona una gasolinera e ingresa cantidades válidas.")
+
+                } else {
+
+                    val formato = SimpleDateFormat(
+                        "dd/MM/yyyy HH:mm",
+                        Locale.getDefault()
+                    )
+
+                    val fechaActual = formato.format(Date())
+
+                    val reporte = Reporte(
+                        gasolineraId = idGasolinera,
+                        vehiculos = vehiculos,
+                        espera = minutos,
+                        fecha = fechaActual
+                    )
+
+                    registrar(reporte)
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("Registrar reporte")
         }
-        }, modifier = Modifier.fillMaxWidth()) { Text("Registrar reporte") }
     }
     Spacer(Modifier.height(8.dp)); es.forEach { e ->
         val r = rep.lastOrNull { it.gasolineraId == e.id }; Text(
