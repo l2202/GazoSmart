@@ -51,12 +51,21 @@ dependencies {
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 
-    // Room
+    // Base de datos Room
     implementation("androidx.room:room-runtime:2.7.2")
 
     implementation("androidx.room:room-ktx:2.7.2")
 
     ksp("androidx.room:room-compiler:2.7.2")
+
+    // Conexion con API
+    implementation("com.squareup.retrofit2:retrofit:2.11.0")
+
+    // Ubicacion del usuario
+    implementation("com.google.android.gms:play-services-location:21.3.0")
+
+    // Mapa interactivo
+    implementation("org.maplibre.gl:android-sdk:11.8.0")
 }
 
 ksp {
