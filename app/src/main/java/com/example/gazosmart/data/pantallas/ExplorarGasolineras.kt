@@ -106,7 +106,9 @@ fun ExplorarGasolineras() {
     var tipoBusqueda by remember {
         mutableStateOf("Ubicación")
     }
-
+    var mostrarMapa by remember {
+        mutableStateOf(false)
+    }
 
     // CARGAR GASOLINERAS
 
@@ -552,6 +554,65 @@ fun ExplorarGasolineras() {
             Text("Mostrar todas las gasolineras")
         }
 
+        // SELECCIONAR LISTA O MAPA
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+
+            Button(
+                onClick = {
+
+                    mostrarMapa = false
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor =
+                        if (!mostrarMapa)
+                            verde
+                        else
+                            Color.Gray
+                )
+            ) {
+
+                Icon(
+                    Icons.Default.List,
+                    contentDescription = null
+                )
+
+                Spacer(Modifier.width(6.dp))
+
+                Text("Ver lista")
+            }
+
+
+            Button(
+                onClick = {
+
+                    mostrarMapa = true
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor =
+                        if (mostrarMapa)
+                            verde
+                        else
+                            Color.Gray
+                )
+            ) {
+
+                Icon(
+                    Icons.Default.Map,
+                    contentDescription = null
+                )
+
+                Spacer(Modifier.width(6.dp))
+
+                Text("Ver mapa")
+            }
+        }
+
 
         // CANTIDAD Y ACTUALIZACION
 
@@ -656,6 +717,22 @@ fun ExplorarGasolineras() {
 
         } else {
 
+        if (mostrarMapa) {
+
+            MapaGasolineras(
+                gasolineras = resultados,
+                ubicacion =
+                    if (tipoBusqueda == "Ubicación")
+                        ubicacion
+                    else
+                        null,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+
+        } else {
+
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement =
@@ -672,6 +749,7 @@ fun ExplorarGasolineras() {
                 }
             }
         }
+    }
     }
 }
 
