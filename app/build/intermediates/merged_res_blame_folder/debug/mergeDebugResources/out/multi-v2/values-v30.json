@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "com.example.gazosmart.app-mergeDebugResources-44:/values-v30/values-v30.xml",
+            "outputFile": "com.example.gazosmart.app-mergeDebugResources-55:/values-v30/values-v30.xml",
             "map": [
                 {
-                    "source": "C:\\Users\\enrique\\.gradle\\caches\\9.3.0\\transforms\\9704cf771c7e1ef1c5b3ba69ccf79c89\\workspace\\transformed\\material3-release\\res\\values-v30\\values-v30.xml",
+                    "source": "C:\\Users\\Admin\\.gradle\\caches\\9.3.0\\transforms\\534bb45f722cfa1db245060c5b0d9d2f\\workspace\\transformed\\material3-release\\res\\values-v30\\values-v30.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",

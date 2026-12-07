@@ -30,6 +30,10 @@ import com.example.gazosmart.data.GazoSmartRepository
 import com.example.gazosmart.data.room.GazoSmartDatabase
 import java.text.SimpleDateFormat
 import java.util.Date
+import android.util.Log
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import com.example.gazosmart.data.api.RepositorioApi
 
 class MainActivity : ComponentActivity() {
 
@@ -39,6 +43,38 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lifecycleScope.launch {
+
+            try {
+
+                val repositorio = RepositorioApi()
+
+                val gasolineras = repositorio.obtenerGasolinerasConPrecios()
+
+                Log.d("PRUEBA_API", "Total de gasolineras: ${gasolineras.size}")
+
+                for (gasolinera in gasolineras.take(10)) {
+
+                    Log.d(
+                        "PRUEBA_API",
+                        """
+                ID: ${gasolinera.id}
+                Nombre: ${gasolinera.nombre}
+                Permiso: ${gasolinera.permiso}
+                Latitud: ${gasolinera.latitud}
+                Longitud: ${gasolinera.longitud}
+                Regular: ${gasolinera.regular}
+                Premium: ${gasolinera.premium}
+                Diesel: ${gasolinera.diesel}
+                """.trimIndent()
+                    )
+                }
+
+            } catch (e: Exception) {
+
+                Log.e("PRUEBA_API", "Error al consultar las API", e)
+            }
+        }
 
         if (baseDatos == null) {
 
