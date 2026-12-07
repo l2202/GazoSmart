@@ -40,16 +40,17 @@ public class GazoSmartDatabase_Impl : GazoSmartDatabase() {
   }
 
   protected override fun createOpenDelegate(): RoomOpenDelegate {
-    val _openDelegate: RoomOpenDelegate = object : RoomOpenDelegate(1,
-        "7e3d7bc6c15b518b4d44726f36011fe1", "33315365fa61567044b0db10f0c2ad70") {
+    val _openDelegate: RoomOpenDelegate = object : RoomOpenDelegate(2,
+        "697228bdf71bb7182c7bb65d6e99a716", "d887f3306d301ff62c2c0511a114bb0a") {
       public override fun createAllTables(connection: SQLiteConnection) {
-        connection.execSQL("CREATE TABLE IF NOT EXISTS `gasolineras` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nombre` TEXT NOT NULL, `marca` TEXT NOT NULL, `direccion` TEXT NOT NULL, `municipio` TEXT NOT NULL, `regular` REAL, `premium` REAL, `diesel` REAL, `desvio` REAL NOT NULL, `activa` INTEGER NOT NULL)")
+        connection.execSQL("CREATE TABLE IF NOT EXISTS `gasolineras` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `nombre` TEXT NOT NULL, `marca` TEXT NOT NULL, `direccion` TEXT NOT NULL, `municipio` TEXT NOT NULL, `regular` REAL, `premium` REAL, `diesel` REAL, `desvio` REAL NOT NULL, `activa` INTEGER NOT NULL, `idApi` TEXT, `permiso` TEXT, `estado` TEXT, `latitud` REAL, `longitud` REAL)")
+        connection.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_gasolineras_idApi` ON `gasolineras` (`idApi`)")
         connection.execSQL("CREATE TABLE IF NOT EXISTS `evaluaciones` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `gasolineraId` INTEGER NOT NULL, `atencion` INTEGER NOT NULL, `limpieza` INTEGER NOT NULL, `rapidez` INTEGER NOT NULL, `comentario` TEXT NOT NULL, FOREIGN KEY(`gasolineraId`) REFERENCES `gasolineras`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
         connection.execSQL("CREATE INDEX IF NOT EXISTS `index_evaluaciones_gasolineraId` ON `evaluaciones` (`gasolineraId`)")
         connection.execSQL("CREATE TABLE IF NOT EXISTS `reportes` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `gasolineraId` INTEGER NOT NULL, `vehiculos` INTEGER NOT NULL, `espera` INTEGER NOT NULL, `fecha` TEXT NOT NULL, FOREIGN KEY(`gasolineraId`) REFERENCES `gasolineras`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )")
         connection.execSQL("CREATE INDEX IF NOT EXISTS `index_reportes_gasolineraId` ON `reportes` (`gasolineraId`)")
         connection.execSQL("CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)")
-        connection.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '7e3d7bc6c15b518b4d44726f36011fe1')")
+        connection.execSQL("INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '697228bdf71bb7182c7bb65d6e99a716')")
       }
 
       public override fun dropAllTables(connection: SQLiteConnection) {
@@ -96,8 +97,20 @@ public class GazoSmartDatabase_Impl : GazoSmartDatabase() {
             TableInfo.CREATED_FROM_ENTITY))
         _columnsGasolineras.put("activa", TableInfo.Column("activa", "INTEGER", true, 0, null,
             TableInfo.CREATED_FROM_ENTITY))
+        _columnsGasolineras.put("idApi", TableInfo.Column("idApi", "TEXT", false, 0, null,
+            TableInfo.CREATED_FROM_ENTITY))
+        _columnsGasolineras.put("permiso", TableInfo.Column("permiso", "TEXT", false, 0, null,
+            TableInfo.CREATED_FROM_ENTITY))
+        _columnsGasolineras.put("estado", TableInfo.Column("estado", "TEXT", false, 0, null,
+            TableInfo.CREATED_FROM_ENTITY))
+        _columnsGasolineras.put("latitud", TableInfo.Column("latitud", "REAL", false, 0, null,
+            TableInfo.CREATED_FROM_ENTITY))
+        _columnsGasolineras.put("longitud", TableInfo.Column("longitud", "REAL", false, 0, null,
+            TableInfo.CREATED_FROM_ENTITY))
         val _foreignKeysGasolineras: MutableSet<TableInfo.ForeignKey> = mutableSetOf()
         val _indicesGasolineras: MutableSet<TableInfo.Index> = mutableSetOf()
+        _indicesGasolineras.add(TableInfo.Index("index_gasolineras_idApi", true, listOf("idApi"),
+            listOf("ASC")))
         val _infoGasolineras: TableInfo = TableInfo("gasolineras", _columnsGasolineras,
             _foreignKeysGasolineras, _indicesGasolineras)
         val _existingGasolineras: TableInfo = read(connection, "gasolineras")

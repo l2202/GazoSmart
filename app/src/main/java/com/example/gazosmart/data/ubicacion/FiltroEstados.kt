@@ -2,219 +2,89 @@ package com.example.gazosmart.ubicacion
 
 import android.content.Context
 import com.example.gazosmart.modelo.GasolineraApi
-import org.json.JSONArray
-import org.json.JSONObject
+import java.io.DataInputStream
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 class FiltroEstados(private val contexto: Context) {
 
-    private val estados by lazy {
+    // Los límites se conservan con todas sus coordenadas originales.
+    private class Anillo(val x: DoubleArray, val y: DoubleArray) {
+        val minX = x.minOrNull() ?: 0.0
+        val maxX = x.maxOrNull() ?: 0.0
+        val minY = y.minOrNull() ?: 0.0
+        val maxY = y.maxOrNull() ?: 0.0
+        // Agrupar aristas por latitud evita revisar todo el contorno cada vez.
+        private val grupos by lazy {
+            val listas = Array(64) { mutableListOf<Int>() }
+            for (i in x.indices) {
+                val j = if (i == 0) x.lastIndex else i - 1
+                if (y[i] == y[j]) continue
+                val inicio = grupo(minOf(y[i], y[j]))
+                val fin = grupo(maxOf(y[i], y[j]))
+                for (k in inicio..fin) listas[k].add(i)
+            }
+            Array(64) { listas[it].toIntArray() }
+        }
+        private fun grupo(lat: Double): Int =
+            if (maxY == minY) 0 else (((lat - minY) / (maxY - minY)) * 63).toInt().coerceIn(0, 63)
 
-        val contenido = contexto.assets
-            .open("estados_mexico.geojson")
-            .bufferedReader()
-            .use { it.readText() }
-
-        JSONObject(contenido).getJSONArray("features")
+        fun contiene(lon: Double, lat: Double): Boolean {
+            if (lon !in minX..maxX || lat !in minY..maxY) return false
+            var dentro = false
+            for (i in grupos[grupo(lat)]) {
+                val j = if (i == 0) x.lastIndex else i - 1
+                if ((y[i] > lat) != (y[j] > lat) &&
+                    lon < (x[j] - x[i]) * (lat - y[i]) / (y[j] - y[i]) + x[i]) {
+                    dentro = !dentro
+                }
+            }
+            return dentro
+        }
     }
 
-    // BUSCAR GASOLINERAS DE UN ESTADO
+    private class Estado(val nombre: String, val poligonos: List<List<Anillo>>) {
+        fun contiene(lon: Double, lat: Double): Boolean = poligonos.any { anillos ->
+            anillos.isNotEmpty() && anillos[0].contiene(lon, lat) &&
+                    anillos.drop(1).none { it.contiene(lon, lat) }
+        }
+    }
 
-    fun obtenerPorEstado(
-        gasolineras: List<GasolineraApi>,
-        estadoSeleccionado: String
-    ): List<GasolineraApi> {
-
-        val resultados = mutableListOf<GasolineraApi>()
-
-        for (i in 0 until estados.length()) {
-
-            val estado = estados.getJSONObject(i)
-
-            val propiedades = estado
-                .getJSONObject("properties")
-
-            val nombre = propiedades
-                .getString("nom_agee")
-
-            if (
-                normalizarNombre(nombre) ==
-                normalizarNombre(estadoSeleccionado)
-            ) {
-
-                val geometria = estado
-                    .getJSONObject("geometry")
-
-                val tipo = geometria.getString("type")
-
-                val coordenadas = geometria
-                    .getJSONArray("coordinates")
-
-                for (gasolinera in gasolineras) {
-
-                    val pertenece = cuandoPertenece(
-                        gasolinera.longitud,
-                        gasolinera.latitud,
-                        tipo,
-                        coordenadas
-                    )
-
-                    if (pertenece) {
-
-                        resultados.add(
-                            gasolinera.copy(
-                                estado = estadoSeleccionado
-                            )
-                        )
+    private val estados by lazy {
+        DataInputStream(contexto.assets.open("limites_estados.bin").buffered()).use { archivo ->
+            List(archivo.readInt()) {
+                val bytes = ByteArray(archivo.readInt())
+                archivo.readFully(bytes)
+                val nombre = String(bytes, Charsets.UTF_8)
+                val poligonos = List(archivo.readInt()) {
+                    List(archivo.readInt()) {
+                        val n = archivo.readInt()
+                        val x = DoubleArray(n)
+                        val y = DoubleArray(n)
+                        for (i in 0 until n) {
+                            x[i] = archivo.readDouble()
+                            y[i] = archivo.readDouble()
+                        }
+                        Anillo(x, y)
                     }
                 }
-
-                break
+                Estado(nombre, poligonos)
             }
         }
-
-        return resultados.sortedBy { it.nombre }
     }
 
-
-    // NORMALIZAR NOMBRES DE ESTADOS
-
-    private fun normalizarNombre(nombre: String): String {
-
-        return when (nombre) {
-
-            "México" -> "Estado de México"
-
-            "Michoacán de Ocampo" -> "Michoacán"
-
-            "Veracruz de Ignacio de la Llave" -> "Veracruz"
-
-            "Coahuila de Zaragoza" -> "Coahuila"
-
-            "Querétaro de Arteaga" -> "Querétaro"
-
-            "Distrito Federal" -> "Ciudad de México"
-
-            else -> nombre
-        }.trim().lowercase()
+    suspend fun asignarEstados(gasolineras: List<GasolineraApi>): List<GasolineraApi> {
+        return gasolineras.map { gasolinera ->
+            currentCoroutineContext().ensureActive()
+            val estado = estados.firstOrNull { it.contiene(gasolinera.longitud, gasolinera.latitud) }
+            gasolinera.copy(estado = estado?.nombre ?: "")
+        }
     }
 
-
-    // COMPROBAR TIPO DE GEOMETRIA
-
-    private fun cuandoPertenece(
-        longitud: Double,
-        latitud: Double,
-        tipo: String,
-        coordenadas: JSONArray
-    ): Boolean {
-
-        if (tipo == "Polygon") {
-
-            return dentroPoligono(
-                longitud,
-                latitud,
-                coordenadas
-            )
-        }
-
-        if (tipo == "MultiPolygon") {
-
-            for (i in 0 until coordenadas.length()) {
-
-                val poligono = coordenadas.getJSONArray(i)
-
-                if (
-                    dentroPoligono(
-                        longitud,
-                        latitud,
-                        poligono
-                    )
-                ) {
-
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
-
-
-    // COMPROBAR POLIGONO COMPLETO
-
-    private fun dentroPoligono(
-        longitud: Double,
-        latitud: Double,
-        poligono: JSONArray
-    ): Boolean {
-
-        if (poligono.length() == 0) {
-            return false
-        }
-
-        val exterior = poligono.getJSONArray(0)
-
-        if (!dentroLimite(longitud, latitud, exterior)) {
-
-            return false
-        }
-
-        // Revisar posibles huecos del poligono
-
-        for (i in 1 until poligono.length()) {
-
-            val interior = poligono.getJSONArray(i)
-
-            if (dentroLimite(longitud, latitud, interior)) {
-
-                return false
-            }
-        }
-
-        return true
-    }
-
-
-    // COMPROBAR SI UN PUNTO ESTA DENTRO DEL LIMITE
-
-    private fun dentroLimite(
-        longitud: Double,
-        latitud: Double,
-        puntos: JSONArray
-    ): Boolean {
-
-        if (puntos.length() < 3) {
-            return false
-        }
-
-        var dentro = false
-
-        var j = puntos.length() - 1
-
-        for (i in 0 until puntos.length()) {
-
-            val puntoActual = puntos.getJSONArray(i)
-
-            val puntoAnterior = puntos.getJSONArray(j)
-
-            val xi = puntoActual.getDouble(0)
-            val yi = puntoActual.getDouble(1)
-
-            val xj = puntoAnterior.getDouble(0)
-            val yj = puntoAnterior.getDouble(1)
-
-            if (
-                (yi > latitud) != (yj > latitud) &&
-                longitud < (xj - xi) *
-                (latitud - yi) / (yj - yi) + xi
-            ) {
-
-                dentro = !dentro
-            }
-
-            j = i
-        }
-
-        return dentro
+    fun obtenerPorEstado(gasolineras: List<GasolineraApi>, estadoSeleccionado: String): List<GasolineraApi> {
+        val estado = estados.firstOrNull { it.nombre == estadoSeleccionado } ?: return emptyList()
+        return gasolineras.filter {
+            it.estado == estadoSeleccionado || (it.estado.isBlank() && estado.contiene(it.longitud, it.latitud))
+        }.map { it.copy(estado = estadoSeleccionado) }.sortedBy { it.nombre }
     }
 }

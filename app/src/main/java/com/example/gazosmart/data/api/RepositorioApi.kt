@@ -23,7 +23,14 @@ class RepositorioApi {
                     leerPrecios(it.byteStream())
                 }
 
+            require(gasolineras.isNotEmpty()) { "El catálogo de estaciones está vacío" }
+            require(precios.any { it.regular != null || it.premium != null || it.diesel != null }) {
+                "La API no devolvió precios válidos"
+            }
             val mapaPrecios = precios.associateBy { it.id }
+            require(gasolineras.any { mapaPrecios.containsKey(it.id) }) {
+                "No coinciden los identificadores de las API"
+            }
 
             for (gasolinera in gasolineras) {
 
@@ -107,7 +114,7 @@ class RepositorioApi {
                     if (
                         id.isNotBlank() &&
                         nombre.isNotBlank() &&
-                        latitud in 14.0..33.0 &&
+                        latitud in 14.0..33.5 &&
                         longitud in -119.0..-86.0
                     ) {
 

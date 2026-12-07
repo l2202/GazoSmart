@@ -2,6 +2,7 @@ package com.example.gazosmart
 
 import android.os.Bundle
 import com.example.gazosmart.pantallas.ExplorarGasolineras
+import com.example.gazosmart.pantallas.BotonComoLlegar
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -31,6 +32,14 @@ import com.example.gazosmart.data.GazoSmartRepository
 import com.example.gazosmart.data.room.GazoSmartDatabase
 import java.text.SimpleDateFormat
 import java.util.Date
+import com.example.gazosmart.data.api.RepositorioApi
+import com.example.gazosmart.modelo.GasolineraApi
+import com.example.gazosmart.ubicacion.FiltroEstados
+import com.example.gazosmart.ubicacion.EstadosMexico
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MainActivity : ComponentActivity() {
 
@@ -91,7 +100,8 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
 
     val corrutina = rememberCoroutineScope()
     val contexto = LocalContext.current
-    suspend fun cargarDatos() {
+    val bloqueoDatos = remember { Mutex() }
+    suspend fun cargarDatos() = bloqueoDatos.withLock {
 
         val listaGasolineras = repositorio.listarGasolineras()
         val listaEvaluaciones = repositorio.listarEvaluaciones()
@@ -107,9 +117,49 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
         reportes.addAll(listaReportes.sortedBy { it.id })
     }
 
-    //cargar datos al incio
+    val api = remember { RepositorioApi() }
+    val filtroEstados = remember { FiltroEstados(contexto.applicationContext) }
+    var actualizandoApi by remember { mutableStateOf(false) }
+    var estadoApi by remember { mutableStateOf("Cargando datos guardados...") }
+
+    suspend fun actualizarApi() {
+        if (actualizandoApi) return
+        actualizandoApi = true
+        estadoApi = "Actualizando gasolineras y precios..."
+        try {
+            val nuevas = api.obtenerGasolinerasConPrecios()
+            require(nuevas.isNotEmpty()) { "La API no devolvió estaciones" }
+            val clasificadas = withContext(Dispatchers.Default) {
+                filtroEstados.asignarEstados(nuevas)
+            }
+            repositorio.sincronizarGasolinerasApi(clasificadas)
+            cargarDatos()
+            estadoApi = "${clasificadas.size} estaciones de API actualizadas"
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            estadoApi = "No se pudo actualizar. Se conservan los datos guardados."
+            android.util.Log.e("GazoSmart", "Error de actualización", e)
+        } finally {
+            actualizandoApi = false
+        }
+    }
+
+    // Room se consulta primero; después se actualizan las dos API.
     LaunchedEffect(Unit) {
         cargarDatos()
+        actualizarApi()
+    }
+
+    val estacionesApi = remember(estaciones.toList()) {
+        estaciones.mapNotNull { e ->
+            val id = e.idApi ?: return@mapNotNull null
+            val lat = e.latitud ?: return@mapNotNull null
+            val lon = e.longitud ?: return@mapNotNull null
+            GasolineraApi(id, e.nombre, e.permiso.orEmpty(), lat, lon,
+                estado = e.estado.orEmpty(), municipio = e.municipio,
+                regular = e.regular, premium = e.premium, diesel = e.diesel)
+        }
     }
 
     var pantalla by remember { mutableStateOf("Inicio") }
@@ -166,17 +216,33 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     .padding(padding)
                     .padding(16.dp)
             ) {
+                if (pantalla == "Inicio" || pantalla == "Explorar gasolineras") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(estadoApi, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        IconButton(onClick = { corrutina.launch { actualizarApi() } }, enabled = !actualizandoApi) {
+                            Icon(Icons.Default.Refresh, "Actualizar datos de API")
+                        }
+                    }
+                    if (actualizandoApi) LinearProgressIndicator(Modifier.fillMaxWidth())
+                }
                 when (pantalla) {
                     "Explorar gasolineras" -> ExplorarGasolineras(
-                        sincronizar = { gasolineras ->
-                            repositorio.sincronizarGasolinerasApi(gasolineras)
+                        gasolineras = estacionesApi,
+                        guardarMunicipios = { lista ->
+                            repositorio.guardarMunicipios(lista)
                             cargarDatos()
                         }
                     )
                     "Inicio" -> Inicio(estaciones, evaluaciones, reportes)
                     "Catálogo" -> {
-                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(estaciones) { e ->
+                        var estadoCatalogo by remember { mutableStateOf("Todos") }
+                        var buscarCatalogo by remember { mutableStateOf("") }
+                        SelectorEstado(estadoCatalogo) { estadoCatalogo = it }
+                        Campo("Buscar por nombre, municipio o permiso", buscarCatalogo) { buscarCatalogo = it }
+                        val visibles = filtrarEstaciones(estaciones, estadoCatalogo, buscarCatalogo)
+                        Text("${visibles.size} gasolineras")
+                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(visibles, key = { it.id }) { e ->
                                 Card(Modifier.fillMaxWidth()) {
                                     Column(Modifier.padding(14.dp)) {
                                         Text(e.nombre, fontWeight = FontWeight.Bold)
@@ -201,6 +267,9 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                                             Text("Estado: ${e.estado ?: "No disponible"}")
                                             Text("Permiso: ${e.permiso ?: "No disponible"}")
                                             Text("Desvío: No disponible")
+                                            val lat = e.latitud
+                                            val lon = e.longitud
+                                            if (lat != null && lon != null) BotonComoLlegar(lat, lon)
                                         }
                                     }
                                 }
@@ -670,7 +739,11 @@ fun Campo(label: String, value: String, change: (String) -> Unit) {
 @Composable
 fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
     SelectorCombustible(tipo, setTipo)
-    val activos = es.filter { it.activa && it.precio(tipo) != null }
+    var estado by remember { mutableStateOf("Todos") }
+    var busqueda by remember { mutableStateOf("") }
+    SelectorEstado(estado) { estado = it }
+    Campo("Buscar gasolinera", busqueda) { busqueda = it }
+    val activos = filtrarEstaciones(es, estado, busqueda).filter { it.activa && it.precio(tipo) != null }
     val orden = activos.sortedBy { it.precio(tipo) }
     val precios = activos.mapNotNull { it.precio(tipo) }
     if (precios.isEmpty()) Text("No hay precios disponibles.") else {
@@ -680,7 +753,7 @@ fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
             items(orden) { e ->
                 ListItem(
                     headlineContent = { Text(e.nombre) },
-                    supportingContent = { Text("${precio(e.precio(tipo))} por litro") },
+                    supportingContent = { Text("${e.estado ?: e.municipio} · ${precio(e.precio(tipo))} por litro") },
                     trailingContent = {
                         if (e.precio(tipo) == precios.minOrNull()) Text(
                             "MÍNIMO",
@@ -977,6 +1050,7 @@ fun SelectorCombustible(tipo: String, set: (String) -> Unit) {
 fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
     var mostrarDialogo by remember { mutableStateOf(false) }
     var busqueda by remember { mutableStateOf("") }
+    var estadoSelector by remember { mutableStateOf("Todos") }
     val seleccionada = es.find { it.id.toString() == id }
     OutlinedButton(onClick = { busqueda = ""; mostrarDialogo = true },
         modifier = Modifier.fillMaxWidth()) {
@@ -984,11 +1058,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
         Icon(Icons.Default.ArrowDropDown, "Seleccionar")
     }
     if (mostrarDialogo) {
-        val filtradas = es.filter {
-            it.nombre.contains(busqueda, true) || it.municipio.contains(busqueda, true) ||
-                    it.marca.contains(busqueda, true) || (it.estado ?: "").contains(busqueda, true) ||
-                    (it.permiso ?: "").contains(busqueda, true)
-        }.sortedBy { it.nombre }
+        val filtradas = filtrarEstaciones(es, estadoSelector, busqueda).sortedBy { it.nombre }
         AlertDialog(onDismissRequest = { mostrarDialogo = false },
             title = { Text("Seleccionar gasolinera") },
             text = {
@@ -997,6 +1067,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
                         label = { Text("Buscar gasolinera") },
                         placeholder = { Text("Nombre, estado o municipio") },
                         singleLine = true, modifier = Modifier.fillMaxWidth())
+                    SelectorEstado(estadoSelector) { estadoSelector = it }
                     Text("${filtradas.size} gasolineras encontradas")
                     if (filtradas.isEmpty()) Text("No se encontraron gasolineras.")
                     else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
@@ -1033,4 +1104,35 @@ fun nivel(v: Int) = when (v) {
 
 fun icono(s: String) = when (s) {
     "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; "Explorar gasolineras" -> Icons.Default.Explore; else -> Icons.Default.Recommend
+}
+
+
+// Filtro compartido por catálogo, comparador y selector de estaciones.
+private fun filtrarEstaciones(lista: List<Gasolinera>, estado: String, texto: String): List<Gasolinera> {
+    val consulta = texto.trim()
+    return lista.filter { e ->
+        val coincideEstado = when (estado) {
+            "Todos" -> true
+            "Sin estado" -> e.estado.isNullOrBlank()
+            else -> e.estado == estado
+        }
+        coincideEstado && listOf(e.nombre, e.municipio, e.marca, e.estado.orEmpty(), e.permiso.orEmpty())
+            .any { it.contains(consulta, ignoreCase = true) }
+    }
+}
+
+@Composable
+fun SelectorEstado(estado: String, seleccionar: (String) -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Box {
+        OutlinedButton(onClick = { abierto = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Estado: $estado", Modifier.weight(1f))
+            Icon(Icons.Default.ArrowDropDown, "Estados")
+        }
+        DropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }, modifier = Modifier.heightIn(max = 350.dp)) {
+            for (opcion in listOf("Todos", "Sin estado") + EstadosMexico.estados) {
+                DropdownMenuItem(text = { Text(opcion) }, onClick = { seleccionar(opcion); abierto = false })
+            }
+        }
+    }
 }

@@ -30,6 +30,18 @@ interface GasolineraDao {
     @Query("SELECT * FROM gasolineras WHERE idApi = :idApi LIMIT 1")
     suspend fun buscarPorApi(idApi: String): GasolineraEntity?
 
+    @Query("UPDATE gasolineras SET municipio = :municipio WHERE idApi = :idApi AND estado = :estado")
+    suspend fun actualizarMunicipio(idApi: String, estado: String, municipio: String)
+
+    @Transaction
+    suspend fun guardarMunicipios(lista: List<com.example.gazosmart.modelo.GasolineraApi>) {
+        for (g in lista) {
+            if (g.municipio.isNotBlank() && g.municipio != "No disponible") {
+                actualizarMunicipio(g.id, g.estado, g.municipio)
+            }
+        }
+    }
+
     // SINCRONIZAR GASOLINERAS
 
     @Transaction
@@ -50,7 +62,8 @@ interface GasolineraDao {
                 actualizar(
                     gasolinera.copy(
                         id = existente.id,
-                        estado = gasolinera.estado ?: existente.estado
+                        estado = gasolinera.estado ?: existente.estado,
+                        municipio = if (gasolinera.municipio == "No disponible") existente.municipio else gasolinera.municipio
                     )
                 )
             }

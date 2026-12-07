@@ -2,6 +2,8 @@ package com.example.gazosmart.pantallas
 
 import android.location.Location
 import androidx.compose.runtime.*
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.Column
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -27,6 +29,7 @@ fun MapaGasolineras(
 ) {
 
     val contexto = LocalContext.current
+    var seleccionada by remember(gasolineras) { mutableStateOf<GasolineraApi?>(null) }
 
     val cicloVida = LocalLifecycleOwner.current.lifecycle
 
@@ -189,6 +192,16 @@ fun MapaGasolineras(
             }
 
             mapaActual.addMarkers(marcadores)
+            mapaActual.setOnMarkerClickListener { marcador ->
+                val estacion = gasolineras.firstOrNull {
+                    it.latitud == marcador.position.latitude &&
+                            it.longitud == marcador.position.longitude && it.nombre == marcador.title
+                }
+                if (estacion != null) {
+                    seleccionada = estacion
+                    true
+                } else false
+            }
 
 
             // CENTRAR EL MAPA
@@ -244,6 +257,18 @@ fun MapaGasolineras(
         },
         modifier = modifier
     )
+    seleccionada?.let { estacion ->
+        AlertDialog(onDismissRequest = { seleccionada = null },
+            title = { Text(estacion.nombre) },
+            text = {
+                Column {
+                    Text("Regular: ${formatoPrecio(estacion.regular)}")
+                    Text("Premium: ${formatoPrecio(estacion.premium)}")
+                    Text("Diésel: ${formatoPrecio(estacion.diesel)}")
+                    BotonComoLlegar(estacion.latitud, estacion.longitud)
+                }
+            }, confirmButton = { TextButton(onClick = { seleccionada = null }) { Text("Cerrar") } })
+    }
 }
 
 

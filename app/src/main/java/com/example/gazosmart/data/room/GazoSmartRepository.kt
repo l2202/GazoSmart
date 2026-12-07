@@ -348,6 +348,10 @@ class GazoSmartRepository(
 
     // SINCRONIZAR GASOLINERAS DE LA API
 
+    suspend fun guardarMunicipios(gasolineras: List<GasolineraApi>) {
+        gasolineraDao.guardarMunicipios(gasolineras)
+    }
+
     suspend fun sincronizarGasolinerasApi(
         gasolineras: List<GasolineraApi>
     ) {

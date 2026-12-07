@@ -22,7 +22,7 @@ import com.example.gazosmart.data.api.RepositorioApi
 import com.example.gazosmart.modelo.GasolineraApi
 import com.example.gazosmart.ubicacion.UbicacionUsuario
 import com.example.gazosmart.ubicacion.FiltroGasolineras
-import com.example.gazosmart.ubicacion.FiltroEstados
+import com.example.gazosmart.ubicacion.FiltroMunicipios
 import com.example.gazosmart.ubicacion.EstadosMexico
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -32,16 +32,19 @@ import java.util.Locale
 
 @Composable
 fun ExplorarGasolineras(
-    sincronizar: suspend (List<GasolineraApi>) -> Unit
+    gasolineras: List<GasolineraApi>,
+    guardarMunicipios: suspend (List<GasolineraApi>) -> Unit
 ) {
 
     val contexto = LocalContext.current
-
+    val filtroMunicipios = remember { FiltroMunicipios() }
     val corrutina = rememberCoroutineScope()
+    var municipioSeleccionado by remember { mutableStateOf("Todos") }
+    var nombresMunicipios by remember { mutableStateOf<List<String>>(emptyList()) }
+    var cargandoMunicipios by remember { mutableStateOf(false) }
+    var errorMunicipios by remember { mutableStateOf("") }
 
-    val repositorio = remember {
-        RepositorioApi()
-    }
+
 
     val ubicacionUsuario = remember {
         UbicacionUsuario(contexto)
@@ -51,15 +54,9 @@ fun ExplorarGasolineras(
         FiltroGasolineras()
     }
 
-    val filtroEstados = remember {
-        FiltroEstados(contexto)
-    }
 
     val verde = Color(0xFF166534)
 
-    var gasolineras by remember {
-        mutableStateOf<List<GasolineraApi>>(emptyList())
-    }
 
     var resultados by remember {
         mutableStateOf<List<GasolineraApi>>(emptyList())
@@ -69,9 +66,6 @@ fun ExplorarGasolineras(
         mutableStateOf<Location?>(null)
     }
 
-    var cargando by remember {
-        mutableStateOf(false)
-    }
 
     var buscandoUbicacion by remember {
         mutableStateOf(false)
@@ -112,53 +106,14 @@ fun ExplorarGasolineras(
         mutableStateOf(false)
     }
 
-    var sincronizando by remember {
-        mutableStateOf(false)
+    var combustible by remember { mutableStateOf("Todos") }
+    var orden by remember { mutableStateOf("Nombre") }
+
+    val municipiosGuardados = remember(gasolineras, estadoSeleccionado) {
+        gasolineras.filter { it.estado == estadoSeleccionado }
+            .map { it.municipio }.filter { it.isNotBlank() && it != "No disponible" }.distinct().sorted()
     }
-
-    var mensajeSincronizacion by remember {
-        mutableStateOf("")
-    }
-
-    // CARGAR GASOLINERAS
-
-    fun cargarGasolineras() {
-
-        if (cargando) {
-            return
-        }
-
-        corrutina.launch {
-
-            cargando = true
-
-            error = ""
-
-            try {
-
-                gasolineras =
-                    repositorio.obtenerGasolinerasConPrecios()
-
-                if (gasolineras.isEmpty()) {
-
-                    error = "No se encontraron gasolineras."
-                }
-
-            } catch (e: CancellationException) {
-
-                throw e
-
-            } catch (e: Exception) {
-
-                error = "Error al consultar: ${e.message}"
-
-            } finally {
-
-                cargando = false
-            }
-        }
-    }
-
+    val municipiosDisponibles = (nombresMunicipios + municipiosGuardados).distinct().sorted()
 
     // BUSCAR UBICACION
 
@@ -202,14 +157,6 @@ fun ExplorarGasolineras(
     }
 
 
-    // CARGAR API AL ABRIR LA PANTALLA
-
-    LaunchedEffect(Unit) {
-
-        cargarGasolineras()
-    }
-
-
     // FILTRAR SEGUN EL TIPO DE BUSQUEDA
 
     LaunchedEffect(
@@ -217,7 +164,8 @@ fun ExplorarGasolineras(
         ubicacion,
         radio,
         tipoBusqueda,
-        estadoSeleccionado
+        estadoSeleccionado,
+        municipioSeleccionado
     ) {
 
         val lista = gasolineras
@@ -246,10 +194,8 @@ fun ExplorarGasolineras(
 
                         if (estado.isNotBlank()) {
 
-                            filtroEstados.obtenerPorEstado(
-                                lista,
-                                estado
-                            )
+                            lista.filter { it.estado == estado &&
+                                    (municipioSeleccionado == "Todos" || it.municipio == municipioSeleccionado) }
 
                         } else {
 
@@ -293,11 +239,30 @@ fun ExplorarGasolineras(
     }
 
 
+    val ordenActual = if (orden == "Distancia" && tipoBusqueda != "Ubicación") "Nombre" else orden
+    val resultadosFinales = remember(resultados, combustible, ordenActual) {
+        val filtrados = resultados.filter {
+            when (combustible) {
+                "Regular" -> it.regular != null
+                "Premium" -> it.premium != null
+                "Diésel" -> it.diesel != null
+                else -> true
+            }
+        }
+        when (ordenActual) {
+            "Precio regular" -> filtrados.sortedBy { it.regular ?: Double.MAX_VALUE }
+            "Precio premium" -> filtrados.sortedBy { it.premium ?: Double.MAX_VALUE }
+            "Precio diésel" -> filtrados.sortedBy { it.diesel ?: Double.MAX_VALUE }
+            "Distancia" -> filtrados.sortedBy { it.distancia }
+            else -> filtrados.sortedBy { it.nombre }
+        }
+    }
+
     // INTERFAZ PRINCIPAL
 
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
 
         Text(
@@ -307,10 +272,7 @@ fun ExplorarGasolineras(
             color = verde
         )
 
-        Text(
-            text = "Encuentra estaciones y compara precios.",
-            color = Color.Gray
-        )
+
 
 
         // TIPO DE BUSQUEDA
@@ -531,6 +493,9 @@ fun ExplorarGasolineras(
                             onClick = {
 
                                 estadoSeleccionado = estado
+                                municipioSeleccionado = "Todos"
+                                nombresMunicipios = emptyList()
+                                errorMunicipios = ""
 
                                 menuEstados = false
                             }
@@ -541,11 +506,29 @@ fun ExplorarGasolineras(
 
             if (estadoSeleccionado.isNotEmpty()) {
 
-                Text(
-                    text = "Gasolineras de $estadoSeleccionado",
-                    color = verde,
-                    fontWeight = FontWeight.Medium
-                )
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) {
+                        MenuExplorar("Municipio", municipioSeleccionado,
+                            listOf("Todos") + municipiosDisponibles) { municipioSeleccionado = it }
+                    }
+                    TextButton(enabled = !cargandoMunicipios, onClick = {
+                        val estado = estadoSeleccionado
+                        val lista = gasolineras
+                        cargandoMunicipios = true
+                        errorMunicipios = ""
+                        corrutina.launch {
+                            try {
+                                val resultado = filtroMunicipios.clasificar(estado, lista)
+                                guardarMunicipios(resultado.gasolineras)
+                                if (estadoSeleccionado == estado) nombresMunicipios = resultado.nombres
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) {
+                                if (estadoSeleccionado == estado) errorMunicipios = "No se pudieron cargar municipios: ${e.message}"
+                            } finally { cargandoMunicipios = false }
+                        }
+                    }) { Text(if (cargandoMunicipios) "Cargando..." else "Cargar municipios") }
+                }
+                if (errorMunicipios.isNotBlank()) Text(errorMunicipios, color = Color.Red, fontSize = 12.sp)
             }
         }
 
@@ -623,105 +606,17 @@ fun ExplorarGasolineras(
             }
         }
 
-        // SINCRONIZAR CON ROOM
-
-        Button(
-            onClick = {
-
-                corrutina.launch {
-
-                    sincronizando = true
-                    mensajeSincronizacion = ""
-
-                    try {
-
-                        sincronizar(resultados)
-
-                        mensajeSincronizacion =
-                            "Gasolineras sincronizadas correctamente."
-
-                    } catch (e: CancellationException) {
-
-                        throw e
-
-                    } catch (e: Exception) {
-
-                        mensajeSincronizacion =
-                            "Error al sincronizar: ${e.message}"
-
-                    } finally {
-
-                        sincronizando = false
-                    }
-                }
-            },
-            enabled = resultados.isNotEmpty() &&
-                    !sincronizando &&
-                    !cargando &&
-                    !filtrando,
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = verde
-            )
-        ) {
-
-            Icon(
-                Icons.Default.Sync,
-                contentDescription = null
-            )
-
-            Spacer(Modifier.width(8.dp))
-
-            Text(
-                if (sincronizando)
-                    "Sincronizando..."
-                else
-                    "Sincronizar gasolineras"
-            )
-        }
-
-        if (mensajeSincronizacion.isNotEmpty()) {
-
-            Text(
-                text = mensajeSincronizacion,
-                color = if (
-                    mensajeSincronizacion.startsWith("Error")
-                ) Color.Red else verde,
-                fontSize = 13.sp
-            )
-        }
-
-        // CANTIDAD Y ACTUALIZACION
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-            Text(
-                text = if (cargando || filtrando)
-                    "Buscando gasolineras..."
-                else
-                    "${resultados.size} gasolineras encontradas",
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-
-            IconButton(
-                onClick = {
-                    cargarGasolineras()
-                },
-                enabled = !cargando
-            ) {
-
-                Icon(
-                    Icons.Default.Refresh,
-                    contentDescription = "Actualizar",
-                    tint = verde
-                )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) {
+                MenuExplorar("Combustible", combustible, listOf("Todos", "Regular", "Premium", "Diésel")) { combustible = it }
+            }
+            Box(Modifier.weight(1f)) {
+                val opciones = listOf("Nombre", "Precio regular", "Precio premium", "Precio diésel") +
+                        if (tipoBusqueda == "Ubicación" && ubicacion != null) listOf("Distancia") else emptyList()
+                MenuExplorar("Orden", ordenActual, opciones) { orden = it }
             }
         }
-
+        Text(if (filtrando) "Buscando gasolineras..." else "${resultadosFinales.size} gasolineras encontradas", fontWeight = FontWeight.Bold)
 
         // ERRORES
 
@@ -744,7 +639,7 @@ fun ExplorarGasolineras(
 
         // MOSTRAR RESULTADOS
 
-        if (cargando || filtrando) {
+        if (filtrando) {
 
             Box(
                 modifier = Modifier
@@ -765,15 +660,12 @@ fun ExplorarGasolineras(
                     Spacer(Modifier.height(12.dp))
 
                     Text(
-                        if (cargando)
-                            "Consultando las API..."
-                        else
-                            "Filtrando gasolineras..."
+                        "Filtrando gasolineras..."
                     )
                 }
             }
 
-        } else if (resultados.isEmpty()) {
+        } else if (resultadosFinales.isEmpty()) {
 
             Text(
                 text = when {
@@ -794,39 +686,39 @@ fun ExplorarGasolineras(
 
         } else {
 
-        if (mostrarMapa) {
+            if (mostrarMapa) {
 
-            MapaGasolineras(
-                gasolineras = resultados,
-                ubicacion =
-                    if (tipoBusqueda == "Ubicación")
-                        ubicacion
-                    else
-                        null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            )
+                MapaGasolineras(
+                    gasolineras = resultadosFinales,
+                    ubicacion =
+                        if (tipoBusqueda == "Ubicación")
+                            ubicacion
+                        else
+                            null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
 
-        } else {
+            } else {
 
-            LazyColumn(
-                modifier = Modifier.weight(1f),
-                verticalArrangement =
-                    Arrangement.spacedBy(12.dp)
-            ) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement =
+                        Arrangement.spacedBy(12.dp)
+                ) {
 
-                items(resultados) { gasolinera ->
+                    items(resultadosFinales) { gasolinera ->
 
-                    TarjetaGasolineraApi(
-                        gasolinera = gasolinera,
-                        mostrarDistancia =
-                            tipoBusqueda == "Ubicación"
-                    )
+                        TarjetaGasolineraApi(
+                            gasolinera = gasolinera,
+                            mostrarDistancia =
+                                tipoBusqueda == "Ubicación"
+                        )
+                    }
                 }
             }
         }
-    }
     }
 }
 
@@ -892,7 +784,7 @@ fun TarjetaGasolineraApi(
                     )
 
                     Text(
-                        text = gasolinera.estado,
+                        text = listOf(gasolinera.municipio, gasolinera.estado).filter { it.isNotBlank() && it != "No disponible" }.joinToString(", "),
                         color = Color(0xFF15803D)
                     )
                 }
@@ -939,6 +831,7 @@ fun TarjetaGasolineraApi(
                     Color(0xFF374151)
                 )
             }
+            BotonComoLlegar(gasolinera.latitud, gasolinera.longitud)
         }
     }
 }
@@ -978,5 +871,24 @@ fun PrecioCombustible(
             color = color,
             fontSize = 16.sp
         )
+    }
+}
+
+@Composable
+private fun MenuExplorar(titulo: String, valor: String, opciones: List<String>, seleccionar: (String) -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Column {
+        Text(titulo, fontSize = 12.sp)
+        Box {
+            OutlinedButton(onClick = { abierto = true }, modifier = Modifier.fillMaxWidth()) {
+                Text(valor, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                Icon(Icons.Default.ArrowDropDown, null)
+            }
+            DropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }, modifier = Modifier.heightIn(max = 350.dp)) {
+                for (opcion in opciones) {
+                    DropdownMenuItem(text = { Text(opcion) }, onClick = { seleccionar(opcion); abierto = false })
+                }
+            }
+        }
     }
 }
