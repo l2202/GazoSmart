@@ -1,6 +1,7 @@
 package com.example.gazosmart
 
 import android.os.Bundle
+import com.example.gazosmart.pantallas.ExplorarGasolineras
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
@@ -30,11 +31,6 @@ import com.example.gazosmart.data.GazoSmartRepository
 import com.example.gazosmart.data.room.GazoSmartDatabase
 import java.text.SimpleDateFormat
 import java.util.Date
-import android.util.Log
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.launch
-import com.example.gazosmart.data.api.RepositorioApi
-import com.example.gazosmart.pantallas.ExplorarGasolineras
 
 class MainActivity : ComponentActivity() {
 
@@ -44,38 +40,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        lifecycleScope.launch {
-
-            try {
-
-                val repositorio = RepositorioApi()
-
-                val gasolineras = repositorio.obtenerGasolinerasConPrecios()
-
-                Log.d("PRUEBA_API", "Total de gasolineras: ${gasolineras.size}")
-
-                for (gasolinera in gasolineras.take(10)) {
-
-                    Log.d(
-                        "PRUEBA_API",
-                        """
-                ID: ${gasolinera.id}
-                Nombre: ${gasolinera.nombre}
-                Permiso: ${gasolinera.permiso}
-                Latitud: ${gasolinera.latitud}
-                Longitud: ${gasolinera.longitud}
-                Regular: ${gasolinera.regular}
-                Premium: ${gasolinera.premium}
-                Diesel: ${gasolinera.diesel}
-                """.trimIndent()
-                    )
-                }
-
-            } catch (e: Exception) {
-
-                Log.e("PRUEBA_API", "Error al consultar las API", e)
-            }
-        }
 
         if (baseDatos == null) {
 
@@ -83,7 +47,7 @@ class MainActivity : ComponentActivity() {
                 applicationContext,
                 GazoSmartDatabase::class.java,
                 "gazosmart.db"
-            ).build()
+            ).addMigrations(GazoSmartDatabase.MIGRACION_1_2).build()
         }
 
         val bd = requireNotNull(baseDatos)
@@ -163,7 +127,7 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     "GazoSmart",
                     style = MaterialTheme.typography.headlineSmall,
@@ -203,7 +167,12 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     .padding(16.dp)
             ) {
                 when (pantalla) {
-                    "Explorar gasolineras" -> ExplorarGasolineras()
+                    "Explorar gasolineras" -> ExplorarGasolineras(
+                        sincronizar = { gasolineras ->
+                            repositorio.sincronizarGasolinerasApi(gasolineras)
+                            cargarDatos()
+                        }
+                    )
                     "Inicio" -> Inicio(estaciones, evaluaciones, reportes)
                     "Catálogo" -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -219,14 +188,19 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                                                 )
                                             }"
                                         )
-                                        Text("Desvío: ${e.desvio} km")
-                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                            TextButton(onClick = {
-                                                editId = e.id; pantalla = "Registro / edición"
-                                            }) { Text("Editar") }
-                                            TextButton(onClick = {
-                                                borrarId = e.id
-                                            }) { Text("Eliminar") }
+                                        if (e.idApi == null) {
+                                            Text("Desvío: ${e.desvio} km")
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                TextButton(onClick = {
+                                                    editId = e.id; pantalla = "Registro / edición"
+                                                }) { Text("Editar") }
+                                                TextButton(onClick = { borrarId = e.id }) { Text("Eliminar") }
+                                            }
+                                        } else {
+                                            Text("Gasolinera obtenida de la API")
+                                            Text("Estado: ${e.estado ?: "No disponible"}")
+                                            Text("Permiso: ${e.permiso ?: "No disponible"}")
+                                            Text("Desvío: No disponible")
                                         }
                                     }
                                 }
@@ -650,9 +624,9 @@ fun Formulario(
                         onSave("Registra al menos un combustible.")
                     }
 
-                    id == 0 && es.size >= 30 -> {
+                    id == 0 && es.count { it.idApi == null } >= 30 -> {
 
-                        onSave("Capacidad máxima de 30 estaciones.")
+                        onSave("Capacidad máxima de 30 estaciones manuales.")
                     }
 
                     else -> {
@@ -773,7 +747,7 @@ fun Servicio(es: List<Gasolinera>, ev: List<Evaluacion>, aviso: (String) -> Unit
             Text("Registrar evaluación")
         }
     }
-    Spacer(Modifier.height(8.dp)); es.forEach { e ->
+    Spacer(Modifier.height(8.dp)); LazyColumn(Modifier.heightIn(max = 220.dp)) { items(es.filter { e -> ev.any { it.gasolineraId == e.id } }) { e ->
         val lista = ev.filter { it.gasolineraId == e.id }; Text(
         "${e.nombre}: ${
             if (lista.isEmpty()) "Sin evaluaciones" else "${
@@ -785,7 +759,7 @@ fun Servicio(es: List<Gasolinera>, ev: List<Evaluacion>, aviso: (String) -> Unit
             }/5 (${lista.size})"
         }"
     )
-    }
+    } }
 }
 
 @Composable
@@ -839,7 +813,7 @@ fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit
             Text("Registrar reporte")
         }
     }
-    Spacer(Modifier.height(8.dp)); es.forEach { e ->
+    Spacer(Modifier.height(8.dp)); LazyColumn(Modifier.heightIn(max = 220.dp)) { items(es.filter { e -> rep.any { it.gasolineraId == e.id } }) { e ->
         val r = rep.lastOrNull { it.gasolineraId == e.id }; Text(
         "${e.nombre}: ${
             if (r == null) "Sin reporte" else "${
@@ -849,7 +823,7 @@ fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit
             } · ${r.vehiculos} vehículos · ${r.espera} min · ${r.fecha}"
         }"
     )
-    }
+    } }
     Text(
         "Los reportes son observaciones manuales, no mediciones en vivo.",
         style = MaterialTheme.typography.bodySmall
@@ -874,18 +848,19 @@ fun Calculadora(
     if (es.isEmpty()) Text("No hay estaciones registradas.") else SelectorEstacion(es, id) {
         id = it
     }
-    Campo("Litros", litros, setLitros); Campo(
-        "Rendimiento del vehículo (km/L)",
-        rendimiento,
-        setRendimiento
-    )
-    val e = es.firstOrNull { it.id == id.toIntOrNull() };
+    Campo("Litros", litros, setLitros)
+    val e = es.firstOrNull { it.id == id.toIntOrNull() }
+    if (e != null && e.idApi == null) {
+        Campo("Rendimiento del vehículo (km/L)", rendimiento, setRendimiento)
+    }
     val p = e?.precio(tipo);
     val l = litros.toDoubleOrNull();
     val kmL = rendimiento.toDoubleOrNull()
-    if (e != null && p != null && l != null && l > 0) {
+    if (e != null && p != null && l != null && l.isFinite() && l > 0) {
         val carga = l * p; Text("Costo de carga: ${dinero(carga)}")
-        if (kmL != null && kmL > 0) {
+        if (e.idApi != null) {
+            Text("El costo del desvío no está disponible para esta gasolinera.")
+        } else if (kmL != null && kmL.isFinite() && kmL > 0) {
             val extra =
                 (e.desvio * 2 / kmL) * p; Text("Costo extra por desvío: ${dinero(extra)}"); Text(
                 "Costo total estimado: ${
@@ -931,25 +906,29 @@ fun Recomendaciones(
     }
     val l = litros.toDoubleOrNull() ?: 20.0;
     val r = rendimiento.toDoubleOrNull() ?: 12.0
-    val candidatos = es.filter { it.activa && it.precio(tipo) != null }
+    var busqueda by remember { mutableStateOf("") }
+    Campo("Buscar por estado o municipio", busqueda) { busqueda = it }
+    val candidatos = es.filter { it.activa && it.precio(tipo) != null &&
+            (it.municipio.contains(busqueda, true) || (it.estado ?: "").contains(busqueda, true)) }
     val elegido = when (criterioLocal) {
         "Menor precio" -> candidatos.minByOrNull { it.precio(tipo)!! }
-        "Menor costo estimado" -> if (r > 0) candidatos.minByOrNull {
+        "Menor costo estimado" -> if (r.isFinite() && r > 0 && l.isFinite() && l > 0) candidatos.filter { it.idApi == null }.minByOrNull {
             l * it.precio(tipo)!! + (it.desvio * 2 / r) * it.precio(
                 tipo
             )!!
         } else null
 
-        "Mejor atencion" -> candidatos.maxByOrNull { e ->
+        "Mejor atención" -> candidatos.filter { e -> ev.any { it.gasolineraId == e.id } }.maxByOrNull { e ->
             ev.filter { it.gasolineraId == e.id }.map { it.promedio }.average()
                 .takeIf { it.isFinite() } ?: -1.0
         }
 
-        else -> candidatos.minByOrNull { e ->
+        "Menor espera" -> candidatos.filter { e -> rep.any { it.gasolineraId == e.id } }.minByOrNull { e ->
             rep.lastOrNull { it.gasolineraId == e.id }?.espera ?: Int.MAX_VALUE
         }
+        else -> null
     }
-    if (elegido == null || (criterioLocal == "Mejor atencion" && ev.none { it.gasolineraId == elegido.id }) || (criterioLocal == "Menor espera" && rep.none { it.gasolineraId == elegido.id })) Text(
+    if (elegido == null || (criterioLocal == "Mejor atención" && ev.none { it.gasolineraId == elegido.id }) || (criterioLocal == "Menor espera" && rep.none { it.gasolineraId == elegido.id })) Text(
         "No hay datos suficientes para recomendar una estacion con este criterio."
     )
     else {
@@ -971,7 +950,7 @@ fun Recomendaciones(
                         tipo
                     )!! + (elegido.desvio * 2 / r) * elegido.precio(tipo)!!
                 )
-            }."; "Mejor atencionn" -> "Su promedio de servicio es ${
+            }."; "Mejor atención" -> "Su promedio de servicio es ${
                 String.format(
                     Locale.US,
                     "%.2f",
@@ -996,25 +975,49 @@ fun SelectorCombustible(tipo: String, set: (String) -> Unit) {
 
 @Composable
 fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
-    var expand by remember { mutableStateOf(false) }; Box {
-        OutlinedButton(
-            onClick = {
-                expand = true
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                es.firstOrNull { it.id == id.toIntOrNull() }?.nombre ?: "Seleccionar estación"
-            )
-        }; DropdownMenu(
-        expand,
-        { expand = false }) {
-        es.forEach {
-            DropdownMenuItem(
-                text = { Text(it.nombre) },
-                onClick = { set(it.id.toString()); expand = false })
-        }
+    var mostrarDialogo by remember { mutableStateOf(false) }
+    var busqueda by remember { mutableStateOf("") }
+    val seleccionada = es.find { it.id.toString() == id }
+    OutlinedButton(onClick = { busqueda = ""; mostrarDialogo = true },
+        modifier = Modifier.fillMaxWidth()) {
+        Text(seleccionada?.nombre ?: "Seleccionar gasolinera", Modifier.weight(1f))
+        Icon(Icons.Default.ArrowDropDown, "Seleccionar")
     }
+    if (mostrarDialogo) {
+        val filtradas = es.filter {
+            it.nombre.contains(busqueda, true) || it.municipio.contains(busqueda, true) ||
+                    it.marca.contains(busqueda, true) || (it.estado ?: "").contains(busqueda, true) ||
+                    (it.permiso ?: "").contains(busqueda, true)
+        }.sortedBy { it.nombre }
+        AlertDialog(onDismissRequest = { mostrarDialogo = false },
+            title = { Text("Seleccionar gasolinera") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(value = busqueda, onValueChange = { busqueda = it },
+                        label = { Text("Buscar gasolinera") },
+                        placeholder = { Text("Nombre, estado o municipio") },
+                        singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("${filtradas.size} gasolineras encontradas")
+                    if (filtradas.isEmpty()) Text("No se encontraron gasolineras.")
+                    else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
+                        items(filtradas) { gasolinera ->
+                            TextButton(onClick = {
+                                set(gasolinera.id.toString()); mostrarDialogo = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text(gasolinera.nombre, fontWeight = FontWeight.Bold)
+                                    Text(gasolinera.estado ?: gasolinera.municipio)
+                                    Text("Regular: ${precio(gasolinera.regular)}")
+                                    Text(if (gasolinera.idApi != null) "Registro de API" else "Registro manual")
+                                }
+                            }
+                            HorizontalDivider()
+                        }
+                    }
+                }
+            }, confirmButton = {
+                TextButton(onClick = { mostrarDialogo = false }) { Text("Cerrar") }
+            })
     }
 }
 
@@ -1029,5 +1032,5 @@ fun nivel(v: Int) = when (v) {
 }
 
 fun icono(s: String) = when (s) {
-    "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; else -> Icons.Default.Recommend
+    "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; "Explorar gasolineras" -> Icons.Default.Explore; else -> Icons.Default.Recommend
 }

@@ -11,6 +11,7 @@ import com.example.gazosmart.data.room.ReporteEntity
 import com.example.gazosmart.model.Gasolinera
 import com.example.gazosmart.model.Evaluacion
 import com.example.gazosmart.model.Reporte
+import com.example.gazosmart.modelo.GasolineraApi
 
 class GazoSmartRepository(
     private val gasolineraDao: GasolineraDao,
@@ -55,6 +56,16 @@ class GazoSmartRepository(
         gasolinera: Gasolinera
     ): Boolean {
 
+        val existente = gasolineraDao.buscar(gasolinera.id)
+
+        require(existente != null) {
+            "La gasolinera no existe"
+        }
+
+        require(existente.idApi == null) {
+            "No se pueden editar gasolineras de la API"
+        }
+
         validarGasolinera(gasolinera)
 
         val resultado = gasolineraDao.actualizar(
@@ -67,6 +78,15 @@ class GazoSmartRepository(
     suspend fun eliminarGasolinera(
         gasolinera: Gasolinera
     ): Boolean {
+        val existente = gasolineraDao.buscar(gasolinera.id)
+
+        require(existente != null) {
+            "La gasolinera no existe"
+        }
+
+        require(existente.idApi == null) {
+            "No se pueden eliminar gasolineras de la API"
+        }
 
         val resultado = gasolineraDao.eliminar(
             convertirGasolineraEntity(gasolinera)
@@ -241,10 +261,14 @@ class GazoSmartRepository(
             premium = gasolinera.premium,
             diesel = gasolinera.diesel,
             desvio = gasolinera.desvio,
-            activa = gasolinera.activa
+            activa = gasolinera.activa,
+            idApi = gasolinera.idApi,
+            permiso = gasolinera.permiso,
+            estado = gasolinera.estado,
+            latitud = gasolinera.latitud,
+            longitud = gasolinera.longitud
         )
     }
-
     private fun convertirGasolinera(
         entity: GasolineraEntity
     ): Gasolinera {
@@ -259,7 +283,12 @@ class GazoSmartRepository(
             premium = entity.premium,
             diesel = entity.diesel,
             desvio = entity.desvio,
-            activa = entity.activa
+            activa = entity.activa,
+            idApi = entity.idApi,
+            permiso = entity.permiso,
+            estado = entity.estado,
+            latitud = entity.latitud,
+            longitud = entity.longitud
         )
     }
 
@@ -315,5 +344,46 @@ class GazoSmartRepository(
             espera = entity.espera,
             fecha = entity.fecha
         )
+    }
+
+    // SINCRONIZAR GASOLINERAS DE LA API
+
+    suspend fun sincronizarGasolinerasApi(
+        gasolineras: List<GasolineraApi>
+    ) {
+
+        val lista = mutableListOf<GasolineraEntity>()
+
+        for (gasolinera in gasolineras) {
+
+            if (gasolinera.id.isBlank()) {
+                continue
+            }
+
+            lista.add(
+                GasolineraEntity(
+                    nombre = gasolinera.nombre,
+                    marca = "No disponible",
+                    direccion = "Consultar mapa",
+                    municipio = gasolinera.municipio.ifBlank {
+                        "No disponible"
+                    },
+                    regular = gasolinera.regular,
+                    premium = gasolinera.premium,
+                    diesel = gasolinera.diesel,
+                    desvio = 0.0,
+                    activa = true,
+                    idApi = gasolinera.id,
+                    permiso = gasolinera.permiso,
+                    estado = gasolinera.estado.ifBlank {
+                        null
+                    },
+                    latitud = gasolinera.latitud,
+                    longitud = gasolinera.longitud
+                )
+            )
+        }
+
+        gasolineraDao.sincronizar(lista)
     }
 }

@@ -10,5 +10,12 @@ data class Gasolinera(
     var premium: Double?,
     var diesel: Double?,
     var desvio: Double,
-    var activa: Boolean = true
+    var activa: Boolean = true,
+
+    // Nuevos datos de la API
+    val idApi: String? = null,
+    val permiso: String? = null,
+    val estado: String? = null,
+    val latitud: Double? = null,
+    val longitud: Double? = null
 )

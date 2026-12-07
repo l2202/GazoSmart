@@ -31,7 +31,9 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 
 @Composable
-fun ExplorarGasolineras() {
+fun ExplorarGasolineras(
+    sincronizar: suspend (List<GasolineraApi>) -> Unit
+) {
 
     val contexto = LocalContext.current
 
@@ -108,6 +110,14 @@ fun ExplorarGasolineras() {
     }
     var mostrarMapa by remember {
         mutableStateOf(false)
+    }
+
+    var sincronizando by remember {
+        mutableStateOf(false)
+    }
+
+    var mensajeSincronizacion by remember {
+        mutableStateOf("")
     }
 
     // CARGAR GASOLINERAS
@@ -613,6 +623,73 @@ fun ExplorarGasolineras() {
             }
         }
 
+        // SINCRONIZAR CON ROOM
+
+        Button(
+            onClick = {
+
+                corrutina.launch {
+
+                    sincronizando = true
+                    mensajeSincronizacion = ""
+
+                    try {
+
+                        sincronizar(resultados)
+
+                        mensajeSincronizacion =
+                            "Gasolineras sincronizadas correctamente."
+
+                    } catch (e: CancellationException) {
+
+                        throw e
+
+                    } catch (e: Exception) {
+
+                        mensajeSincronizacion =
+                            "Error al sincronizar: ${e.message}"
+
+                    } finally {
+
+                        sincronizando = false
+                    }
+                }
+            },
+            enabled = resultados.isNotEmpty() &&
+                    !sincronizando &&
+                    !cargando &&
+                    !filtrando,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = verde
+            )
+        ) {
+
+            Icon(
+                Icons.Default.Sync,
+                contentDescription = null
+            )
+
+            Spacer(Modifier.width(8.dp))
+
+            Text(
+                if (sincronizando)
+                    "Sincronizando..."
+                else
+                    "Sincronizar gasolineras"
+            )
+        }
+
+        if (mensajeSincronizacion.isNotEmpty()) {
+
+            Text(
+                text = mensajeSincronizacion,
+                color = if (
+                    mensajeSincronizacion.startsWith("Error")
+                ) Color.Red else verde,
+                fontSize = 13.sp
+            )
+        }
 
         // CANTIDAD Y ACTUALIZACION
 
