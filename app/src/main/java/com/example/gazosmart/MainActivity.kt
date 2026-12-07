@@ -34,6 +34,7 @@ import android.util.Log
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.example.gazosmart.data.api.RepositorioApi
+import com.example.gazosmart.pantallas.ExplorarGasolineras
 
 class MainActivity : ComponentActivity() {
 
@@ -107,7 +108,8 @@ private val pantallas = listOf(
     "Servicio",
     "Saturación",
     "Calculadora",
-    "Recomendaciones"
+    "Recomendaciones",
+    "Explorar gasolineras"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -201,6 +203,7 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     .padding(16.dp)
             ) {
                 when (pantalla) {
+                    "Explorar gasolineras" -> ExplorarGasolineras()
                     "Inicio" -> Inicio(estaciones, evaluaciones, reportes)
                     "Catálogo" -> {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
