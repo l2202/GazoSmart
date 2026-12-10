@@ -12,6 +12,11 @@
     <!-- Permiso para obtener ubicacion aproximada -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
+    </queries>
+
     <application
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:label="GazoSmart"
