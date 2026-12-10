@@ -50,7 +50,12 @@ class UbicacionUsuario(private val contexto: Context) {
             cancelacion.token
         ).addOnSuccessListener { ubicacion ->
 
-            resultado(ubicacion)
+            if (ubicacion != null) resultado(ubicacion)
+            else cliente.lastLocation.addOnSuccessListener { ultima ->
+                val edad = if (ultima == null) Long.MAX_VALUE else
+                    (android.os.SystemClock.elapsedRealtimeNanos() - ultima.elapsedRealtimeNanos) / 1_000_000
+                resultado(if (edad in 0..120_000L) ultima else null)
+            }.addOnFailureListener { resultado(null) }
 
         }.addOnFailureListener {
 

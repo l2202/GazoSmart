@@ -1,6 +1,11 @@
 package com.example.gazosmart.pantallas
 
 import android.location.Location
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Color
+import org.maplibre.android.annotations.IconFactory
 import androidx.compose.runtime.*
 import androidx.compose.material3.*
 import androidx.compose.foundation.layout.Column
@@ -13,6 +18,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.gazosmart.modelo.GasolineraApi
 import org.maplibre.android.MapLibre
 import org.maplibre.android.annotations.MarkerOptions
+import org.maplibre.android.annotations.PolylineOptions
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
@@ -25,12 +31,22 @@ import java.util.Locale
 fun MapaGasolineras(
     gasolineras: List<GasolineraApi>,
     ubicacion: Location?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    radioKm: Double = 5.0,
+    recorrido: List<PuntoRuta> = emptyList(),
+    origenCalculo: Location? = ubicacion
 ) {
 
     val contexto = LocalContext.current
     var seleccionada by remember(gasolineras) { mutableStateOf<GasolineraApi?>(null) }
 
+    val iconoEstacion = remember(contexto) {
+        MapLibre.getInstance(contexto)
+        IconFactory.getInstance(contexto).fromBitmap(crearMarcador(false))
+    }
+    val iconoUsuario = remember(contexto) {
+        IconFactory.getInstance(contexto).fromBitmap(crearMarcador(true))
+    }
     val cicloVida = LocalLifecycleOwner.current.lifecycle
 
     var mapa by remember {
@@ -133,7 +149,7 @@ fun MapaGasolineras(
 
     // AGREGAR LOS MARCADORES
 
-    LaunchedEffect(gasolineras, ubicacion, mapaListo) {
+    LaunchedEffect(gasolineras, ubicacion, mapaListo, radioKm, recorrido) {
 
         val mapaActual = mapa
 
@@ -165,6 +181,7 @@ fun MapaGasolineras(
 
                     MarkerOptions()
                         .position(posicion)
+                        .icon(iconoEstacion)
                         .title(gasolinera.nombre)
                         .snippet(informacion)
                 )
@@ -186,11 +203,17 @@ fun MapaGasolineras(
 
                     MarkerOptions()
                         .position(posicionUsuario)
+                        .icon(iconoUsuario)
                         .title("Mi ubicación")
                         .snippet("Te encuentras aquí")
                 )
             }
 
+            if (recorrido.isNotEmpty()) {
+                val linea = recorrido.map { LatLng(it.lat, it.lon) }
+                posiciones.addAll(linea)
+                mapaActual.addPolyline(PolylineOptions().addAll(linea).color(Color.rgb(22,101,52)).width(5f))
+            }
             mapaActual.addMarkers(marcadores)
             mapaActual.setOnMarkerClickListener { marcador ->
                 val estacion = gasolineras.firstOrNull {
@@ -206,7 +229,11 @@ fun MapaGasolineras(
 
             // CENTRAR EL MAPA
 
-            if (posiciones.isEmpty()) {
+            if (ubicacion != null) {
+                mapaActual.moveCamera(CameraUpdateFactory.newLatLngZoom(
+                    LatLng(ubicacion.latitude, ubicacion.longitude),
+                    (12.0 - kotlin.math.log2(radioKm / 5.0)).coerceIn(7.0, 16.0)))
+            } else if (posiciones.isEmpty()) {
 
                 mapaActual.moveCamera(
                     CameraUpdateFactory.newLatLngZoom(
@@ -265,6 +292,7 @@ fun MapaGasolineras(
                     Text("Regular: ${formatoPrecio(estacion.regular)}")
                     Text("Premium: ${formatoPrecio(estacion.premium)}")
                     Text("Diésel: ${formatoPrecio(estacion.diesel)}")
+                    TiempoCarretera(origenCalculo, estacion.latitud, estacion.longitud)
                     BotonComoLlegar(estacion.latitud, estacion.longitud)
                 }
             }, confirmButton = { TextButton(onClick = { seleccionada = null }) { Text("Cerrar") } })
@@ -286,4 +314,29 @@ private fun formatoPrecio(precio: Double?): String {
         "%.2f",
         precio
     )
+}
+// Marcadores diferenciados: verde para estaciones y azul para tu posición.
+private fun crearMarcador(usuario: Boolean): Bitmap {
+    val bitmap = Bitmap.createBitmap(64, 72, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val pintura = Paint(Paint.ANTI_ALIAS_FLAG)
+    pintura.color = if (usuario) Color.rgb(37, 99, 235) else Color.rgb(22, 101, 52)
+    val punta = android.graphics.Path().apply {
+        moveTo(15f, 42f); lineTo(32f, 71f); lineTo(49f, 42f); close()
+    }
+    canvas.drawPath(punta, pintura)
+    canvas.drawCircle(32f, 30f, 27f, pintura)
+    pintura.color = Color.WHITE
+    pintura.style = Paint.Style.STROKE
+    pintura.strokeWidth = 3f
+    canvas.drawCircle(32f, 30f, 24f, pintura)
+    pintura.style = Paint.Style.FILL
+    if (usuario) canvas.drawCircle(32f, 30f, 9f, pintura)
+    else {
+        pintura.textSize = 28f
+        pintura.typeface = android.graphics.Typeface.DEFAULT_BOLD
+        pintura.textAlign = Paint.Align.CENTER
+        canvas.drawText("G", 32f, 40f, pintura)
+    }
+    return bitmap
 }

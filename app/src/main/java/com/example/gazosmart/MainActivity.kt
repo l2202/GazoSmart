@@ -1,6 +1,29 @@
 package com.example.gazosmart
 
 import android.os.Bundle
+import com.example.gazosmart.pantallas.AsistenteVoz
+import com.example.gazosmart.pantallas.VozGazo
+import com.example.gazosmart.pantallas.Viajes
+import com.example.gazosmart.pantallas.TiempoCarretera
+import com.example.gazosmart.pantallas.normalizarVoz
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import kotlinx.coroutines.delay
+import android.Manifest
+import android.location.Location
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import com.example.gazosmart.pantallas.MapaGasolineras
+import com.example.gazosmart.pantallas.FiltrosZona
+import com.example.gazosmart.pantallas.BarraZona
+import com.example.gazosmart.ubicacion.FiltroMunicipios
+import androidx.activity.compose.BackHandler
+import com.example.gazosmart.pantallas.TarjetaGasolineraApi
+import com.example.gazosmart.ubicacion.UbicacionUsuario
+import com.example.gazosmart.ubicacion.FiltroGasolineras
 import com.example.gazosmart.pantallas.ExplorarGasolineras
 import com.example.gazosmart.pantallas.BotonComoLlegar
 import androidx.activity.ComponentActivity
@@ -68,7 +91,10 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            GazoSmartApp(repositorio)
+            MaterialTheme(colorScheme = lightColorScheme(
+                primary = Color(0xFF166534), secondary = Color(0xFF42705A),
+                background = Color(0xFFF7F9F7), surface = Color(0xFFFFFFFF)
+            )) { GazoSmartApp(repositorio) }
         }
     }
 }
@@ -82,7 +108,8 @@ private val pantallas = listOf(
     "Saturación",
     "Calculadora",
     "Recomendaciones",
-    "Explorar gasolineras"
+    "Asistente de voz",
+    "Viajes"
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,6 +127,42 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
 
     val corrutina = rememberCoroutineScope()
     val contexto = LocalContext.current
+    val voz = remember { VozGazo(contexto) }
+    DisposableEffect(voz) { onDispose { voz.cerrar() } }
+    var avisosVoz by remember { mutableStateOf(true) }
+    val ciclo = LocalLifecycleOwner.current.lifecycle
+    val servicioUbicacion = remember { UbicacionUsuario(contexto) }
+    var ubicacion by remember { mutableStateOf<Location?>(null) }
+    var buscandoUbicacion by remember { mutableStateOf(false) }
+    var avisoUbicacion by remember { mutableStateOf("") }
+    fun obtenerUbicacion() {
+        if (buscandoUbicacion) return
+        buscandoUbicacion = true
+        avisoUbicacion = ""
+        servicioUbicacion.obtenerUbicacion { resultado ->
+            buscandoUbicacion = false
+            if (resultado != null) {
+                val anterior = ubicacion
+                if (anterior == null || anterior.distanceTo(resultado) >= 200f) ubicacion = resultado
+            }
+            else avisoUbicacion = "Activa la ubicación del dispositivo e inténtalo de nuevo."
+        }
+    }
+    val permisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (servicioUbicacion.tienePermiso()) obtenerUbicacion()
+        else avisoUbicacion = "Puedes buscar por estado y municipio sin compartir tu ubicación."
+    }
+    fun solicitarUbicacion() {
+        if (servicioUbicacion.tienePermiso()) obtenerUbicacion()
+        else permisos.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+    LaunchedEffect(Unit) { solicitarUbicacion() }
+    LaunchedEffect(ciclo) {
+        while (true) {
+            delay(30000)
+            if (ciclo.currentState.isAtLeast(Lifecycle.State.RESUMED) && servicioUbicacion.tienePermiso()) obtenerUbicacion()
+        }
+    }
     val bloqueoDatos = remember { Mutex() }
     suspend fun cargarDatos() = bloqueoDatos.withLock {
 
@@ -153,6 +216,7 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
 
     val estacionesApi = remember(estaciones.toList()) {
         estaciones.mapNotNull { e ->
+            if (!e.activa) return@mapNotNull null
             val id = e.idApi ?: return@mapNotNull null
             val lat = e.latitud ?: return@mapNotNull null
             val lon = e.longitud ?: return@mapNotNull null
@@ -162,45 +226,161 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
         }
     }
 
+    val filtros = remember { FiltrosZona() }
+    val filtroMunicipios = remember { FiltroMunicipios() }
+    val filtroDistancia = remember { FiltroGasolineras() }
+    // Detectar el estado mediante los límites locales; no depende del geocodificador.
+    LaunchedEffect(ubicacion) {
+        filtros.estadoDetectado = ""
+        filtros.municipioDetectado = ""
+        val posicion = ubicacion ?: return@LaunchedEffect
+        try {
+            val punto = GasolineraApi("__usuario__", "", "", posicion.latitude, posicion.longitude)
+            filtros.estadoDetectado = withContext(Dispatchers.Default) {
+                filtroEstados.asignarEstados(listOf(punto)).first().estado
+            }
+            // Obtener un nombre rápidamente mientras se cargan los límites municipales.
+            val nombre = withContext(Dispatchers.IO) {
+                try {
+                    @Suppress("DEPRECATION")
+                    val direccion = android.location.Geocoder(contexto, Locale("es", "MX"))
+                        .getFromLocation(posicion.latitude, posicion.longitude, 1)?.firstOrNull()
+                    direccion?.subAdminArea.orEmpty()
+                } catch (e: Exception) { "" }
+            }
+            if (filtros.municipioDetectado.isBlank() && nombre.isNotBlank()) filtros.municipioDetectado = nombre
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { android.util.Log.w("GazoSmart", "No se detectó el estado", e) }
+    }
+    var ultimaZona by remember { mutableStateOf<Pair<String,String>?>(null) }
+    var avisoZona by remember { mutableStateOf("") }
+    LaunchedEffect(filtros.estadoDetectado, filtros.municipioDetectado) {
+        val estado = filtros.estadoDetectado
+        val municipio = filtros.municipioDetectado
+        if (estado.isBlank() || municipio.isBlank()) return@LaunchedEffect
+        delay(2000)
+        val anterior = ultimaZona
+        if (anterior != null && (normalizarVoz(anterior.first) != normalizarVoz(estado) || normalizarVoz(anterior.second) != normalizarVoz(municipio))) {
+            avisoZona = "Has llegado a $municipio, $estado"
+            if (avisosVoz) voz.hablar(avisoZona)
+        }
+        ultimaZona = estado to municipio
+    }
+    val estadoZona = filtros.estadoActual()
+    val posicionMunicipio = if (filtros.modo == "Automática" && estadoZona == filtros.estadoDetectado) ubicacion else null
+    // Actualizar municipios al elegir un estado o al detectar la ubicación.
+    LaunchedEffect(estadoZona, posicionMunicipio, filtros.modo, estacionesApi.size, actualizandoApi, filtros.reintento) {
+        filtros.municipios = estaciones.filter { it.estado == estadoZona }.map { it.municipio }
+            .filter { it.isNotBlank() && it != "No disponible" }.distinct().sorted()
+        filtros.avisoMunicipios = ""
+        filtros.cargandoMunicipios = false
+        if (estadoZona.isBlank() || filtros.modo == "Todas" || actualizandoApi) return@LaunchedEffect
+        filtros.cargandoMunicipios = true
+        try {
+            val punto = posicionMunicipio?.let { GasolineraApi("__usuario__", "", "", it.latitude, it.longitude, estado = estadoZona) }
+            val lista = estacionesApi.filter { it.estado == estadoZona } + listOfNotNull(punto)
+            val resultado = filtroMunicipios.clasificar(estadoZona, lista)
+            filtros.municipios = (resultado.nombres + filtros.municipios).distinct().sorted()
+            if (punto != null) {
+                val nombre = resultado.gasolineras.firstOrNull { it.id == "__usuario__" }?.municipio.orEmpty()
+                if (nombre.isNotBlank()) filtros.municipioDetectado = nombre
+            }
+            val clasificadas = resultado.gasolineras.filter { it.id != "__usuario__" && it.municipio.isNotBlank() }
+            if (clasificadas.isNotEmpty()) {
+                repositorio.guardarMunicipios(clasificadas)
+                cargarDatos()
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) {
+            filtros.avisoMunicipios = "No se pudieron actualizar los municipios. Puedes usar los datos guardados o buscar por estado."
+            // Alternativa para identificar la localidad cuando el servicio de límites no responde.
+            if (posicionMunicipio != null) {
+                val nombre = withContext(Dispatchers.IO) {
+                    try {
+                        @Suppress("DEPRECATION")
+                        val direccion = android.location.Geocoder(contexto, Locale("es", "MX"))
+                            .getFromLocation(posicionMunicipio.latitude, posicionMunicipio.longitude, 1)?.firstOrNull()
+                        direccion?.subAdminArea.orEmpty()
+                    } catch (e: Exception) { "" }
+                }
+                if (nombre.isNotBlank()) filtros.municipioDetectado = nombre
+            }
+        } finally { filtros.cargandoMunicipios = false }
+    }
+    val cerca = filtros.usaRadio(ubicacion)
+    val municipioZona = filtros.municipioActual()
+    val modoZona = filtros.modo
+    val radioZona = filtros.radio
+    var estacionesZona by remember { mutableStateOf<List<GasolineraApi>>(emptyList()) }
+    LaunchedEffect(estacionesApi, ubicacion, cerca, estadoZona, municipioZona, modoZona, radioZona) {
+        val posicion = ubicacion
+        estacionesZona = withContext(Dispatchers.Default) {
+            when {
+                cerca && posicion != null -> filtroDistancia.obtenerCercanas(estacionesApi, posicion.latitude, posicion.longitude, radioZona)
+                modoZona == "Todas" -> estacionesApi.sortedBy { it.nombre }
+                estadoZona.isNotBlank() -> estacionesApi.filter { it.estado == estadoZona && (municipioZona == "Todos" || it.municipio == municipioZona) }.sortedBy { it.nombre }
+                else -> emptyList()
+            }
+        }
+    }
+    val idsZona = remember(estacionesZona) { estacionesZona.map { it.id }.toSet() }
+    val estacionesRecomendadas = estaciones.filter { e ->
+        when {
+            e.idApi != null -> e.idApi in idsZona
+            cerca && ubicacion != null -> {
+                val lat = e.latitud; val lon = e.longitud
+                lat != null && lon != null && filtroDistancia.calcularDistancia(ubicacion!!.latitude, ubicacion!!.longitude, lat, lon) <= radioZona
+            }
+            modoZona == "Todas" -> true
+            estadoZona.isNotBlank() -> e.estado == estadoZona && (municipioZona == "Todos" || e.municipio == municipioZona)
+            else -> false
+        }
+    }
     var pantalla by remember { mutableStateOf("Inicio") }
-    var drawer by remember { mutableStateOf(false) }
     var editId by remember { mutableIntStateOf(0) }
     var combustible by remember { mutableStateOf("Regular") }
     var litros by remember { mutableStateOf("20") }
     var rendimiento by remember { mutableStateOf("12") }
-    var criterio by remember { mutableStateOf("Menor costo estimado") }
+    var criterio by remember { mutableStateOf("Menor precio") }
     var mensaje by remember { mutableStateOf("") }
     var borrarId by remember { mutableIntStateOf(0) }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
-    LaunchedEffect(drawer) { if (drawer) drawerState.open() else drawerState.close() }
+    BackHandler(enabled = drawerState.isOpen) { corrutina.launch { drawerState.close() } }
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
-            ModalDrawerSheet(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    "GazoSmart",
-                    style = MaterialTheme.typography.headlineSmall,
-                    modifier = Modifier.padding(20.dp),
-                    fontWeight = FontWeight.Bold
-                )
-                pantallas.forEach { item ->
-                    NavigationDrawerItem(
-                        label = { Text(item) },
-                        selected = pantalla == item,
-                        onClick = { pantalla = item; drawer = false },
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        icon = { Icon(icono(item), null) })
+            ModalDrawerSheet(modifier = Modifier.widthIn(max = 320.dp).fillMaxHeight()) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("GazoSmart", style = MaterialTheme.typography.headlineSmall,
+                            modifier = Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { corrutina.launch { drawerState.close() } }) {
+                            Icon(Icons.Default.Close, "Cerrar menú")
+                        }
+                    }
+                    pantallas.forEach { item ->
+                        NavigationDrawerItem(
+                            label = { Text(item) },
+                            selected = pantalla == item,
+                            onClick = { pantalla = item; mensaje = ""; corrutina.launch { drawerState.close() } },
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            icon = { Icon(icono(item), null) })
+                    }
                 }
-
             }
         }
     ) {
         Scaffold(topBar = {
             TopAppBar(
                 title = { Text(" $pantalla") },
+                actions = {
+                    IconButton(onClick = { pantalla = "Asistente de voz"; mensaje = "" }) { Icon(Icons.Default.Mic, "Asistente de voz") }
+                    IconButton(onClick = { avisosVoz = !avisosVoz }) { Icon(if (avisosVoz) Icons.Default.VolumeUp else Icons.Default.VolumeOff, "Avisos de voz") }
+                },
                 navigationIcon = {
-                    IconButton(onClick = { drawer = true }) {
+                    IconButton(onClick = { corrutina.launch { if (drawerState.isOpen) drawerState.close() else drawerState.open() } }) {
                         Icon(Icons.Default.Menu, "Menú")
                     }
                 }
@@ -216,7 +396,7 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     .padding(padding)
                     .padding(16.dp)
             ) {
-                if (pantalla == "Inicio" || pantalla == "Explorar gasolineras") {
+                if (pantalla == "Inicio" || pantalla == "Recomendaciones") {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(estadoApi, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         IconButton(onClick = { corrutina.launch { actualizarApi() } }, enabled = !actualizandoApi) {
@@ -225,15 +405,17 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                     }
                     if (actualizandoApi) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
+                if (avisoZona.isNotBlank()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(avisoZona, Modifier.weight(1f), color = MaterialTheme.colorScheme.primary)
+                        TextButton(onClick = { avisoZona = "" }) { Text("Cerrar") }
+                    }
+                }
                 when (pantalla) {
-                    "Explorar gasolineras" -> ExplorarGasolineras(
-                        gasolineras = estacionesApi,
-                        guardarMunicipios = { lista ->
-                            repositorio.guardarMunicipios(lista)
-                            cargarDatos()
-                        }
-                    )
-                    "Inicio" -> Inicio(estaciones, evaluaciones, reportes)
+                    "Asistente de voz" -> AsistenteVoz(estaciones.toList(), estacionesRecomendadas, evaluaciones.toList(), ubicacion, filtros, voz) { pantalla = it; mensaje = "" }
+                    "Viajes" -> Viajes(estacionesApi, ubicacion)
+                    "Inicio" -> InicioMapa(estacionesZona, ubicacion, buscandoUbicacion, filtros,
+                        { solicitarUbicacion() }, { pantalla = "Recomendaciones" }, estaciones, evaluaciones, reportes)
                     "Catálogo" -> {
                         var estadoCatalogo by remember { mutableStateOf("Todos") }
                         var buscarCatalogo by remember { mutableStateOf("") }
@@ -445,17 +627,23 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                         rendimiento,
                         { rendimiento = it })
 
-                    "Recomendaciones" -> Recomendaciones(
-                        estaciones,
-                        evaluaciones,
-                        reportes,
-                        combustible,
-                        { combustible = it },
-                        criterio,
-                        { criterio = it },
-                        litros,
-                        rendimiento
-                    )
+                    "Recomendaciones" -> {
+                        var buscar by remember { mutableStateOf(true) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (buscar) Button(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
+                            else OutlinedButton(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
+                            if (!buscar) Button(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
+                            else OutlinedButton(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        if (buscar) ExplorarGasolineras(estacionesZona, ubicacion, buscandoUbicacion,
+                            { solicitarUbicacion() }, filtros)
+                        else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                            BarraZona(filtros, ubicacion, buscandoUbicacion, { solicitarUbicacion() })
+                            Recomendaciones(estacionesRecomendadas, evaluaciones, reportes, combustible,
+                                { combustible = it }, criterio, { criterio = it }, litros, rendimiento, ubicacion)
+                        }
+                    }
                 }
                 if (mensaje.isNotBlank()) {
                     Spacer(Modifier.height(8.dp)); Text(
@@ -556,6 +744,36 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                 }
             }
         )
+    }
+}
+
+@Composable
+fun InicioMapa(estaciones: List<GasolineraApi>, ubicacion: Location?, buscando: Boolean,
+               filtros: FiltrosZona, solicitar: () -> Unit, explorar: () -> Unit,
+               todas: List<Gasolinera>, evaluaciones: List<Evaluacion>, reportes: List<Reporte>) {
+    val cerca = filtros.usaRadio(ubicacion)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Encuentra tu próxima gasolinera", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        BarraZona(filtros, ubicacion, buscando, solicitar)
+        MapaGasolineras(estaciones.take(100), if (cerca) ubicacion else null,
+            Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(20.dp)), filtros.radio, origenCalculo = ubicacion)
+        Text("${estaciones.size} estaciones" + if (estaciones.size > 100) " · 100 en el mapa" else "", fontWeight = FontWeight.Bold)
+        if (cerca) estaciones.firstOrNull()?.let { estacion ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("La más cercana", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                    Text(estacion.nombre, maxLines = 2, fontWeight = FontWeight.Bold)
+                    Text(String.format(Locale.US, "%.1f km en línea recta · Regular %s/L", estacion.distancia, precio(estacion.regular)))
+                    TiempoCarretera(ubicacion, estacion.latitud, estacion.longitud)
+                    BotonComoLlegar(estacion.latitud, estacion.longitud)
+                }
+            }
+        }
+        Button(onClick = explorar, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Search, null); Spacer(Modifier.width(8.dp)); Text("Buscar gasolineras")
+        }
+        Text("Resumen general", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        Inicio(todas, evaluaciones, reportes)
     }
 }
 
@@ -960,7 +1178,8 @@ fun Recomendaciones(
     criterio: String,
     setCriterio: (String) -> Unit,
     litros: String,
-    rendimiento: String
+    rendimiento: String,
+    ubicacion: Location? = null
 ) {
     SelectorCombustible(tipo, setTipo)
     var criterioLocal by remember { mutableStateOf(criterio) }
@@ -979,10 +1198,8 @@ fun Recomendaciones(
     }
     val l = litros.toDoubleOrNull() ?: 20.0;
     val r = rendimiento.toDoubleOrNull() ?: 12.0
-    var busqueda by remember { mutableStateOf("") }
-    Campo("Buscar por estado o municipio", busqueda) { busqueda = it }
-    val candidatos = es.filter { it.activa && it.precio(tipo) != null &&
-            (it.municipio.contains(busqueda, true) || (it.estado ?: "").contains(busqueda, true)) }
+    val candidatos = es.filter { it.activa &&
+            (criterioLocal == "Mejor atención" || criterioLocal == "Menor espera" || it.precio(tipo) != null) }
     val elegido = when (criterioLocal) {
         "Menor precio" -> candidatos.minByOrNull { it.precio(tipo)!! }
         "Menor costo estimado" -> if (r.isFinite() && r > 0 && l.isFinite() && l > 0) candidatos.filter { it.idApi == null }.minByOrNull {
@@ -1032,6 +1249,12 @@ fun Recomendaciones(
             }/5."; else -> "Su ultimo reporte indica ${rep.last { it.gasolineraId == elegido.id }.espera} minutos de espera."
             }
         )
+        val calificaciones = ev.filter { it.gasolineraId == elegido.id }
+        if (calificaciones.isNotEmpty()) Text(String.format(Locale.US, "%.1f estrellas · %d evaluaciones", calificaciones.map { it.promedio }.average(), calificaciones.size))
+        if (elegido.latitud != null && elegido.longitud != null) {
+            TiempoCarretera(ubicacion, elegido.latitud, elegido.longitud)
+            BotonComoLlegar(elegido.latitud, elegido.longitud)
+        }
     }
 }
 
@@ -1103,7 +1326,7 @@ fun nivel(v: Int) = when (v) {
 }
 
 fun icono(s: String) = when (s) {
-    "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; "Explorar gasolineras" -> Icons.Default.Explore; else -> Icons.Default.Recommend
+    "Asistente de voz" -> Icons.Default.Mic; "Viajes" -> Icons.Default.Navigation; "Inicio" -> Icons.Default.Home; "Catálogo" -> Icons.Default.LocalGasStation; "Registro / edición" -> Icons.Default.Edit; "Comparador" -> Icons.Default.CompareArrows; "Servicio" -> Icons.Default.Star; "Saturación" -> Icons.Default.Traffic; "Calculadora" -> Icons.Default.Calculate; "Explorar gasolineras" -> Icons.Default.Explore; else -> Icons.Default.Recommend
 }
 
 

@@ -5,6 +5,10 @@ import android.location.Location
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -30,219 +34,129 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+// Los filtros se conservan al cambiar de pantalla.
+class FiltrosZona {
+    var modo by mutableStateOf("Automática")
+    var estado by mutableStateOf("")
+    var municipio by mutableStateOf("Todos")
+    var radio by mutableStateOf(5.0)
+    var estadoDetectado by mutableStateOf("")
+    var municipioDetectado by mutableStateOf("")
+    var municipios by mutableStateOf<List<String>>(emptyList())
+    var cargandoMunicipios by mutableStateOf(false)
+    var avisoMunicipios by mutableStateOf("")
+    var reintento by mutableIntStateOf(0)
+
+    fun usaRadio(ubicacion: Location?) = modo == "Automática" && ubicacion != null
+    fun estadoActual() = if (modo == "Automática") estadoDetectado.ifBlank { estado } else estado
+    fun municipioActual() = if (modo == "Automática" && estadoDetectado.isNotBlank()) municipioDetectado.ifBlank { "Todos" } else municipio
+    fun resumen(ubicacion: Location?): String {
+        val zona = listOf(municipioActual().takeUnless { it == "Todos" }.orEmpty(), estadoActual())
+            .filter { it.isNotBlank() }.joinToString(", ")
+        return when {
+            usaRadio(ubicacion) -> (zona.ifBlank { "Cerca de ti" }) + " · ${radio.toInt()} km"
+            modo == "Todas" -> "Todo México"
+            else -> zona.ifBlank { "Selecciona tu estado" }
+        }
+    }
+}
+
+@Composable
+fun DialogoZona(filtros: FiltrosZona, ubicacion: Location?, buscando: Boolean,
+                solicitar: () -> Unit, cerrar: () -> Unit) {
+    AlertDialog(onDismissRequest = cerrar, title = { Text("Zona de búsqueda") }, text = {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuExplorar("Buscar por", when (filtros.modo) {
+                "Automática" -> if (ubicacion != null) "Mi ubicación" else "Estado y municipio"
+                "Estado" -> "Estado y municipio"
+                else -> "Todo México"
+            }, listOf("Mi ubicación", "Estado y municipio", "Todo México")) { opcion ->
+                when (opcion) {
+                    "Mi ubicación" -> { filtros.modo = "Automática"; if (ubicacion == null) solicitar() }
+                    "Estado y municipio" -> {
+                        if (filtros.modo == "Automática" && filtros.estadoDetectado.isNotBlank()) {
+                            filtros.estado = filtros.estadoDetectado
+                            filtros.municipio = filtros.municipioDetectado.ifBlank { "Todos" }
+                        }
+                        filtros.modo = "Estado"
+                    }
+                    else -> filtros.modo = "Todas"
+                }
+            }
+            if (filtros.usaRadio(ubicacion)) {
+                Text(filtros.resumen(ubicacion))
+                MenuExplorar("Radio de distancia", "${filtros.radio.toInt()} km", listOf("1 km", "3 km", "5 km", "10 km", "20 km", "50 km")) {
+                    filtros.radio = it.substringBefore(" ").toDouble()
+                }
+            } else if (filtros.modo != "Todas") {
+                MenuExplorar("Estado", filtros.estadoActual().ifBlank { "Seleccionar" }, EstadosMexico.estados) {
+                    val cambio = filtros.estadoActual() != it
+                    filtros.modo = "Estado"; filtros.estado = it; filtros.municipio = "Todos"
+                    if (cambio) { filtros.municipios = emptyList(); filtros.avisoMunicipios = "" }
+                }
+                if (filtros.estadoActual().isNotBlank()) {
+                    MenuExplorar("Municipio", filtros.municipioActual(), (listOf("Todos") + filtros.municipios).distinct()) {
+                        filtros.estado = filtros.estadoActual(); filtros.modo = "Estado"; filtros.municipio = it
+                    }
+                    if (filtros.cargandoMunicipios) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (filtros.avisoMunicipios.isNotBlank()) {
+                        Text(filtros.avisoMunicipios, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { filtros.reintento++ }) { Text("Reintentar") }
+                    }
+                }
+            }
+            TextButton(onClick = { filtros.modo = "Automática"; solicitar() }, enabled = !buscando) {
+                Text(if (buscando) "Obteniendo ubicación…" else "Usar mi ubicación")
+            }
+        }
+    }, confirmButton = { Button(onClick = cerrar) { Text("Aplicar") } })
+}
+
+@Composable
+fun BarraZona(filtros: FiltrosZona, ubicacion: Location?, buscando: Boolean,
+              solicitar: () -> Unit) {
+    var abierto by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Default.LocationOn, null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(6.dp))
+            Text(if (buscando && filtros.modo == "Automática") "Obteniendo ubicación…" else filtros.resumen(ubicacion),
+                Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+            IconButton(onClick = { filtros.modo = "Automática"; solicitar() }, enabled = !buscando) {
+                Icon(Icons.Default.MyLocation, "Usar mi ubicación")
+            }
+            OutlinedButton(onClick = { abierto = true }) { Text("Filtros") }
+        }
+        if (filtros.usaRadio(ubicacion)) {
+            MenuExplorar("Distancia", "${filtros.radio.toInt()} km", listOf("1 km", "3 km", "5 km", "10 km", "20 km", "50 km")) {
+                filtros.radio = it.substringBefore(" ").toDouble()
+            }
+        } else if (filtros.modo != "Todas" && filtros.estadoActual().isBlank() && !buscando) {
+            Text("Puedes buscar por estado y municipio sin activar la ubicación.", style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (abierto) DialogoZona(filtros, ubicacion, buscando, solicitar) { abierto = false }
+}
+
 @Composable
 fun ExplorarGasolineras(
     gasolineras: List<GasolineraApi>,
-    guardarMunicipios: suspend (List<GasolineraApi>) -> Unit
+    ubicacion: Location?,
+    buscandoUbicacion: Boolean,
+    solicitarUbicacion: () -> Unit,
+    filtros: FiltrosZona
 ) {
-
-    val contexto = LocalContext.current
-    val filtroMunicipios = remember { FiltroMunicipios() }
-    val corrutina = rememberCoroutineScope()
-    var municipioSeleccionado by remember { mutableStateOf("Todos") }
-    var nombresMunicipios by remember { mutableStateOf<List<String>>(emptyList()) }
-    var cargandoMunicipios by remember { mutableStateOf(false) }
-    var errorMunicipios by remember { mutableStateOf("") }
-
-
-
-    val ubicacionUsuario = remember {
-        UbicacionUsuario(contexto)
-    }
-
-    val filtro = remember {
-        FiltroGasolineras()
-    }
-
-
-    val verde = Color(0xFF166534)
-
-
-    var resultados by remember {
-        mutableStateOf<List<GasolineraApi>>(emptyList())
-    }
-
-    var ubicacion by remember {
-        mutableStateOf<Location?>(null)
-    }
-
-
-    var buscandoUbicacion by remember {
-        mutableStateOf(false)
-    }
-
-    var filtrando by remember {
-        mutableStateOf(false)
-    }
-
-    var error by remember {
-        mutableStateOf("")
-    }
-
-    var errorFiltro by remember {
-        mutableStateOf("")
-    }
-
-    var radio by remember {
-        mutableStateOf(5.0)
-    }
-
-    var menuRadio by remember {
-        mutableStateOf(false)
-    }
-
-    var menuEstados by remember {
-        mutableStateOf(false)
-    }
-
-    var estadoSeleccionado by remember {
-        mutableStateOf("")
-    }
-
-    var tipoBusqueda by remember {
-        mutableStateOf("Ubicación")
-    }
-    var mostrarMapa by remember {
-        mutableStateOf(false)
-    }
-
+    var mostrarMapa by remember { mutableStateOf(true) }
     var combustible by remember { mutableStateOf("Todos") }
-    var orden by remember { mutableStateOf("Nombre") }
-
-    val municipiosGuardados = remember(gasolineras, estadoSeleccionado) {
-        gasolineras.filter { it.estado == estadoSeleccionado }
-            .map { it.municipio }.filter { it.isNotBlank() && it != "No disponible" }.distinct().sorted()
-    }
-    val municipiosDisponibles = (nombresMunicipios + municipiosGuardados).distinct().sorted()
-
-    // BUSCAR UBICACION
-
-    fun buscarUbicacion() {
-
-        buscandoUbicacion = true
-
-        error = ""
-
-        ubicacionUsuario.obtenerUbicacion { resultado ->
-
-            buscandoUbicacion = false
-
-            if (resultado != null) {
-
-                ubicacion = resultado
-
-            } else {
-
-                error = "No se pudo obtener tu ubicación. " +
-                        "Verifica que el GPS esté activado."
-            }
-        }
-    }
-
-
-    // PERMISOS
-
-    val permisos = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-
-        if (ubicacionUsuario.tienePermiso()) {
-
-            buscarUbicacion()
-
-        } else {
-
-            error = "Debes permitir el acceso a tu ubicación."
-        }
-    }
-
-
-    // FILTRAR SEGUN EL TIPO DE BUSQUEDA
-
-    LaunchedEffect(
-        gasolineras,
-        ubicacion,
-        radio,
-        tipoBusqueda,
-        estadoSeleccionado,
-        municipioSeleccionado
-    ) {
-
-        val lista = gasolineras
-
-        val posicion = ubicacion
-
-        val estado = estadoSeleccionado
-
-        val modo = tipoBusqueda
-
-        val radioActual = radio
-
-        filtrando = true
-
-        errorFiltro = ""
-
-        resultados = emptyList()
-
-        try {
-
-            resultados = withContext(Dispatchers.Default) {
-
-                when (modo) {
-
-                    "Estado" -> {
-
-                        if (estado.isNotBlank()) {
-
-                            lista.filter { it.estado == estado &&
-                                    (municipioSeleccionado == "Todos" || it.municipio == municipioSeleccionado) }
-
-                        } else {
-
-                            emptyList()
-                        }
-                    }
-
-                    "Ubicación" -> {
-
-                        if (posicion != null) {
-
-                            filtro.obtenerCercanas(
-                                lista,
-                                posicion.latitude,
-                                posicion.longitude,
-                                radioActual
-                            )
-
-                        } else {
-
-                            emptyList()
-                        }
-                    }
-
-                    else -> lista
-                }
-            }
-
-        } catch (e: CancellationException) {
-
-            throw e
-
-        } catch (e: Exception) {
-
-            errorFiltro = "Error al filtrar: ${e.message}"
-
-        } finally {
-
-            filtrando = false
-        }
-    }
-
-
-    val ordenActual = if (orden == "Distancia" && tipoBusqueda != "Ubicación") "Nombre" else orden
-    val resultadosFinales = remember(resultados, combustible, ordenActual) {
-        val filtrados = resultados.filter {
-            when (combustible) {
+    var orden by remember { mutableStateOf("Distancia") }
+    var texto by remember { mutableStateOf("") }
+    var opciones by remember { mutableStateOf(false) }
+    val cerca = filtros.usaRadio(ubicacion)
+    val ordenActual = if (!cerca && orden == "Distancia") "Nombre" else orden
+    val visibles = remember(gasolineras, texto, combustible, ordenActual) {
+        val lista = gasolineras.filter {
+            (it.nombre.contains(texto, true) || it.permiso.contains(texto, true)) && when (combustible) {
                 "Regular" -> it.regular != null
                 "Premium" -> it.premium != null
                 "Diésel" -> it.diesel != null
@@ -250,491 +164,59 @@ fun ExplorarGasolineras(
             }
         }
         when (ordenActual) {
-            "Precio regular" -> filtrados.sortedBy { it.regular ?: Double.MAX_VALUE }
-            "Precio premium" -> filtrados.sortedBy { it.premium ?: Double.MAX_VALUE }
-            "Precio diésel" -> filtrados.sortedBy { it.diesel ?: Double.MAX_VALUE }
-            "Distancia" -> filtrados.sortedBy { it.distancia }
-            else -> filtrados.sortedBy { it.nombre }
+            "Distancia" -> lista.sortedBy { it.distancia }
+            "Precio regular" -> lista.sortedBy { it.regular ?: Double.MAX_VALUE }
+            "Precio premium" -> lista.sortedBy { it.premium ?: Double.MAX_VALUE }
+            "Precio diésel" -> lista.sortedBy { it.diesel ?: Double.MAX_VALUE }
+            else -> lista.sortedBy { it.nombre }
         }
     }
-
-    // INTERFAZ PRINCIPAL
-
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-
-        Text(
-            text = "Explorar gasolineras",
-            fontSize = 24.sp,
-            fontWeight = FontWeight.Bold,
-            color = verde
-        )
-
-
-
-
-        // TIPO DE BUSQUEDA
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-
-            Button(
-                onClick = {
-
-                    tipoBusqueda = "Ubicación"
-
-                    error = ""
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor =
-                        if (tipoBusqueda == "Ubicación")
-                            verde
-                        else
-                            Color.Gray
-                )
-            ) {
-
-                Icon(
-                    Icons.Default.MyLocation,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(5.dp))
-
-                Text("Ubicación")
-            }
-
-
-            Button(
-                onClick = {
-
-                    tipoBusqueda = "Estado"
-
-                    error = ""
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor =
-                        if (tipoBusqueda == "Estado")
-                            verde
-                        else
-                            Color.Gray
-                )
-            ) {
-
-                Icon(
-                    Icons.Default.Map,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(5.dp))
-
-                Text("Por estado")
-            }
-        }
-
-
-        // BUSQUEDA POR UBICACION
-
-        if (tipoBusqueda == "Ubicación") {
-
-            OutlinedButton(
-                onClick = {
-
-                    if (ubicacionUsuario.tienePermiso()) {
-
-                        buscarUbicacion()
-
-                    } else {
-
-                        permisos.launch(
-                            arrayOf(
-                                Manifest.permission.ACCESS_FINE_LOCATION,
-                                Manifest.permission.ACCESS_COARSE_LOCATION
-                            )
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !buscandoUbicacion
-            ) {
-
-                Icon(
-                    Icons.Default.LocationOn,
-                    contentDescription = null,
-                    tint = verde
-                )
-
-                Spacer(Modifier.width(8.dp))
-
-                Text(
-                    if (buscandoUbicacion)
-                        "Obteniendo ubicación..."
-                    else
-                        "Usar mi ubicación",
-                    color = verde
-                )
-            }
-
-            if (ubicacion != null) {
-
-                Text(
-                    text = "Ubicación obtenida correctamente",
-                    color = verde
-                )
-
-                Box {
-
-                    OutlinedButton(
-                        onClick = {
-                            menuRadio = true
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-
-                        Text(
-                            "Radio de búsqueda: ${radio.toInt()} km"
-                        )
-
-                        Icon(
-                            Icons.Default.ArrowDropDown,
-                            contentDescription = null
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = menuRadio,
-                        onDismissRequest = {
-                            menuRadio = false
-                        }
-                    ) {
-
-                        for (distancia in listOf(5, 10, 20, 50)) {
-
-                            DropdownMenuItem(
-                                text = {
-                                    Text("$distancia kilómetros")
-                                },
-                                onClick = {
-
-                                    radio = distancia.toDouble()
-
-                                    menuRadio = false
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-
-        // BUSQUEDA POR ESTADO
-
-        if (tipoBusqueda == "Estado") {
-
-            Text(
-                text = "Selecciona un estado",
-                fontWeight = FontWeight.Medium
-            )
-
-            Box {
-
-                OutlinedButton(
-                    onClick = {
-                        menuEstados = true
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-
-                    Icon(
-                        Icons.Default.Place,
-                        contentDescription = null,
-                        tint = verde
-                    )
-
-                    Spacer(Modifier.width(8.dp))
-
-                    Text(
-                        text = if (estadoSeleccionado.isEmpty())
-                            "Seleccionar estado"
-                        else
-                            estadoSeleccionado,
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    Icon(
-                        Icons.Default.ArrowDropDown,
-                        contentDescription = null
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = menuEstados,
-                    onDismissRequest = {
-                        menuEstados = false
-                    },
-                    modifier = Modifier.heightIn(
-                        max = 350.dp
-                    )
-                ) {
-
-                    for (estado in EstadosMexico.estados) {
-
-                        DropdownMenuItem(
-                            text = {
-                                Text(estado)
-                            },
-                            onClick = {
-
-                                estadoSeleccionado = estado
-                                municipioSeleccionado = "Todos"
-                                nombresMunicipios = emptyList()
-                                errorMunicipios = ""
-
-                                menuEstados = false
-                            }
-                        )
-                    }
-                }
-            }
-
-            if (estadoSeleccionado.isNotEmpty()) {
-
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f)) {
-                        MenuExplorar("Municipio", municipioSeleccionado,
-                            listOf("Todos") + municipiosDisponibles) { municipioSeleccionado = it }
-                    }
-                    TextButton(enabled = !cargandoMunicipios, onClick = {
-                        val estado = estadoSeleccionado
-                        val lista = gasolineras
-                        cargandoMunicipios = true
-                        errorMunicipios = ""
-                        corrutina.launch {
-                            try {
-                                val resultado = filtroMunicipios.clasificar(estado, lista)
-                                guardarMunicipios(resultado.gasolineras)
-                                if (estadoSeleccionado == estado) nombresMunicipios = resultado.nombres
-                            } catch (e: CancellationException) { throw e }
-                            catch (e: Exception) {
-                                if (estadoSeleccionado == estado) errorMunicipios = "No se pudieron cargar municipios: ${e.message}"
-                            } finally { cargandoMunicipios = false }
-                        }
-                    }) { Text(if (cargandoMunicipios) "Cargando..." else "Cargar municipios") }
-                }
-                if (errorMunicipios.isNotBlank()) Text(errorMunicipios, color = Color.Red, fontSize = 12.sp)
-            }
-        }
-
-
-        // MOSTRAR TODAS
-
-        TextButton(
-            onClick = {
-
-                tipoBusqueda = "Todas"
-
-                error = ""
-            }
-        ) {
-
-            Text("Mostrar todas las gasolineras")
-        }
-
-        // SELECCIONAR LISTA O MAPA
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-
-            Button(
-                onClick = {
-
-                    mostrarMapa = false
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor =
-                        if (!mostrarMapa)
-                            verde
-                        else
-                            Color.Gray
-                )
-            ) {
-
-                Icon(
-                    Icons.Default.List,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(6.dp))
-
-                Text("Ver lista")
-            }
-
-
-            Button(
-                onClick = {
-
-                    mostrarMapa = true
-                },
-                modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor =
-                        if (mostrarMapa)
-                            verde
-                        else
-                            Color.Gray
-                )
-            ) {
-
-                Icon(
-                    Icons.Default.Map,
-                    contentDescription = null
-                )
-
-                Spacer(Modifier.width(6.dp))
-
-                Text("Ver mapa")
-            }
-        }
-
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.weight(1f)) {
-                MenuExplorar("Combustible", combustible, listOf("Todos", "Regular", "Premium", "Diésel")) { combustible = it }
-            }
-            Box(Modifier.weight(1f)) {
-                val opciones = listOf("Nombre", "Precio regular", "Precio premium", "Precio diésel") +
-                        if (tipoBusqueda == "Ubicación" && ubicacion != null) listOf("Distancia") else emptyList()
-                MenuExplorar("Orden", ordenActual, opciones) { orden = it }
-            }
-        }
-        Text(if (filtrando) "Buscando gasolineras..." else "${resultadosFinales.size} gasolineras encontradas", fontWeight = FontWeight.Bold)
-
-        // ERRORES
-
-        if (error.isNotEmpty()) {
-
-            Text(
-                text = error,
-                color = Color.Red
-            )
-        }
-
-        if (errorFiltro.isNotEmpty()) {
-
-            Text(
-                text = errorFiltro,
-                color = Color.Red
-            )
-        }
-
-
-        // MOSTRAR RESULTADOS
-
-        if (filtrando) {
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-
-                Column(
-                    horizontalAlignment =
-                        Alignment.CenterHorizontally
-                ) {
-
-                    CircularProgressIndicator(
-                        color = verde
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-
-                    Text(
-                        "Filtrando gasolineras..."
-                    )
-                }
-            }
-
-        } else if (resultadosFinales.isEmpty()) {
-
-            Text(
-                text = when {
-
-                    tipoBusqueda == "Ubicación" &&
-                            ubicacion == null ->
-                        "Presiona Usar mi ubicación."
-
-                    tipoBusqueda == "Estado" &&
-                            estadoSeleccionado.isEmpty() ->
-                        "Selecciona un estado para comenzar."
-
-                    else ->
-                        "No se encontraron gasolineras."
-                },
-                color = Color.Gray
-            )
-
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BarraZona(filtros, ubicacion, buscandoUbicacion, solicitarUbicacion)
+        OutlinedTextField(value = texto, onValueChange = { texto = it },
+            placeholder = { Text("Nombre de gasolinera") }, singleLine = true,
+            leadingIcon = { Icon(Icons.Default.Search, null) },
+            trailingIcon = { IconButton(onClick = { opciones = true }) { Icon(Icons.Default.Settings, "Orden y combustible") } },
+            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
+        if (mostrarMapa) {
+            MapaGasolineras(visibles.take(100), if (cerca) ubicacion else null,
+                Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)), filtros.radio, origenCalculo = ubicacion)
         } else {
-
-            if (mostrarMapa) {
-
-                MapaGasolineras(
-                    gasolineras = resultadosFinales,
-                    ubicacion =
-                        if (tipoBusqueda == "Ubicación")
-                            ubicacion
-                        else
-                            null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
-
-            } else {
-
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement =
-                        Arrangement.spacedBy(12.dp)
-                ) {
-
-                    items(resultadosFinales) { gasolinera ->
-
-                        TarjetaGasolineraApi(
-                            gasolinera = gasolinera,
-                            mostrarDistancia =
-                                tipoBusqueda == "Ubicación"
-                        )
-                    }
-                }
+            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(visibles, key = { it.id }) { estacion -> TarjetaGasolineraApi(estacion, cerca, ubicacion) }
             }
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${visibles.size} estaciones", fontWeight = FontWeight.Bold)
+                if (mostrarMapa && visibles.size > 100) Text("100 en mapa · consulta la lista", fontSize = 11.sp)
+                if (visibles.isEmpty()) Text("Sin resultados con estos filtros", fontSize = 12.sp)
+            }
+            TextButton(onClick = { mostrarMapa = !mostrarMapa }) { Text(if (mostrarMapa) "Ver lista" else "Ver mapa") }
+        }
     }
+    if (opciones) AlertDialog(onDismissRequest = { opciones = false }, title = { Text("Combustible y orden") }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuExplorar("Combustible", combustible, listOf("Todos", "Regular", "Premium", "Diésel")) { combustible = it }
+            MenuExplorar("Orden", ordenActual, listOf("Nombre", "Precio regular", "Precio premium", "Precio diésel") +
+                    if (cerca) listOf("Distancia") else emptyList()) { orden = it }
+        }
+    }, confirmButton = { Button(onClick = { opciones = false }) { Text("Aplicar") } })
 }
-
 
 // TARJETA DE GASOLINERA
 
 @Composable
 fun TarjetaGasolineraApi(
     gasolinera: GasolineraApi,
-    mostrarDistancia: Boolean
+    mostrarDistancia: Boolean,
+    ubicacion: Location? = null
 ) {
 
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = Color(0xFFF0F7F0)
+            containerColor = Color(0xFFF5F8F5)
         )
     ) {
 
@@ -797,7 +279,7 @@ fun TarjetaGasolineraApi(
                         Locale.US,
                         "%.2f",
                         gasolinera.distancia
-                    )} km de tu ubicación",
+                    )} km en línea recta",
                     color = Color(0xFF15803D),
                     fontWeight = FontWeight.Medium
                 )
@@ -831,6 +313,7 @@ fun TarjetaGasolineraApi(
                     Color(0xFF374151)
                 )
             }
+            TiempoCarretera(ubicacion, gasolinera.latitud, gasolinera.longitud)
             BotonComoLlegar(gasolinera.latitud, gasolinera.longitud)
         }
     }
@@ -875,7 +358,7 @@ fun PrecioCombustible(
 }
 
 @Composable
-private fun MenuExplorar(titulo: String, valor: String, opciones: List<String>, seleccionar: (String) -> Unit) {
+fun MenuExplorar(titulo: String, valor: String, opciones: List<String>, seleccionar: (String) -> Unit) {
     var abierto by remember { mutableStateOf(false) }
     Column {
         Text(titulo, fontSize = 12.sp)
