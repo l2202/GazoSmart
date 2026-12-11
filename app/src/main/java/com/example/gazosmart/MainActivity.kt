@@ -1320,27 +1320,16 @@ private fun filtrarEstaciones(lista: List<Gasolinera>, estado: String, texto: St
         val coincideEstado = when (estado) {
             "Todos" -> true
             "Sin estado" -> e.estado.isNullOrBlank()
-            else -> e.estado == estado
+            else -> normalizarVoz(e.estado.orEmpty()) == normalizarVoz(estado)
         }
-        coincideEstado && (municipio == "Todos" || e.municipio == municipio) && listOf(e.nombre, e.municipio, e.marca, e.estado.orEmpty(), e.permiso.orEmpty())
+        coincideEstado && (municipio == "Todos" || normalizarVoz(e.municipio) == normalizarVoz(municipio)) && listOf(e.nombre, e.municipio, e.marca, e.estado.orEmpty(), e.permiso.orEmpty())
             .any { it.contains(consulta, ignoreCase = true) }
     }
 }
 
 @Composable
 fun SelectorEstado(estado: String, seleccionar: (String) -> Unit) {
-    var abierto by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { abierto = true }, modifier = Modifier.fillMaxWidth()) {
-            Text("Estado: $estado", Modifier.weight(1f))
-            Icon(Icons.Default.ArrowDropDown, "Estados")
-        }
-        DropdownMenu(expanded = abierto, onDismissRequest = { abierto = false }, modifier = Modifier.heightIn(max = 350.dp)) {
-            for (opcion in listOf("Todos", "Sin estado") + EstadosMexico.estados) {
-                DropdownMenuItem(text = { Text(opcion) }, onClick = { seleccionar(opcion); abierto = false })
-            }
-        }
-    }
+    MenuExplorar("Estado", estado, listOf("Todos") + EstadosMexico.estados + listOf("Sin estado"), seleccionar)
 }
 
 @Composable
@@ -1350,13 +1339,19 @@ private fun FiltrosEstadoMunicipio(es: List<Gasolinera>, estado: String, municip
     SelectorEstado(estado) { nuevo ->
         cambiarEstado(nuevo)
         if (zona != null && nuevo in EstadosMexico.estados) {
+            if (zona.estadoActual() != nuevo) {
+                zona.municipios = emptyList()
+                zona.avisoMunicipios = ""
+            }
             zona.modo = "Estado"
             zona.estado = nuevo
             zona.municipio = "Todos"
         }
     }
     if (estado != "Todos") {
-        val nombres = filtrarEstaciones(es, estado, "").map { it.municipio }
+        val guardados = filtrarEstaciones(es, estado, "").map { it.municipio }
+        val delEstado = if (zona != null && zona.estadoActual() == estado) zona.municipios else emptyList()
+        val nombres = (guardados + delEstado)
             .filter { it.isNotBlank() && it != "No disponible" }.distinct().sorted()
         MenuExplorar("Municipio", municipio, (listOf("Todos") + nombres).distinct()) {
             cambiarMunicipio(it)
@@ -1367,6 +1362,13 @@ private fun FiltrosEstadoMunicipio(es: List<Gasolinera>, estado: String, municip
         } else if (zona != null && zona.estadoActual() == estado && zona.avisoMunicipios.isNotBlank()) {
             Text(zona.avisoMunicipios, style = MaterialTheme.typography.bodySmall)
             TextButton(onClick = { zona.reintento++ }) { Text("Reintentar") }
+        } else if (nombres.isEmpty() && estado in EstadosMexico.estados) {
+            Text("Todavía no hay municipios disponibles para este estado.", style = MaterialTheme.typography.bodySmall)
+            if (zona != null) TextButton(onClick = {
+                zona.modo = "Estado"
+                zona.estado = estado
+                zona.reintento++
+            }) { Text("Cargar municipios") }
         }
     } else {
         Text("Selecciona un estado para filtrar por municipio.", style = MaterialTheme.typography.bodySmall)
