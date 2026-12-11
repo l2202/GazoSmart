@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-33:12
-INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-33:12
-INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-33:12
-INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-33:12
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-38:12
+INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-38:12
+INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-38:12
+INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:1:1-38:12
 MERGED from [androidx.compose.material3:material3-android:1.3.1] C:\Users\Admin\.gradle\caches\9.3.0\transforms\534bb45f722cfa1db245060c5b0d9d2f\workspace\transformed\material3-release\AndroidManifest.xml:17:1-22:12
 MERGED from [androidx.compose.material:material-android:1.7.6] C:\Users\Admin\.gradle\caches\9.3.0\transforms\d18f89d8e7da07256dfc410230e346aa\workspace\transformed\material-release\AndroidManifest.xml:2:1-7:12
 MERGED from [androidx.compose.animation:animation-core-android:1.7.6] C:\Users\Admin\.gradle\caches\9.3.0\transforms\9e8c22a7f58fd0469563a2f15231ff6d\workspace\transformed\animation-core-release\AndroidManifest.xml:2:1-7:12
@@ -100,9 +100,23 @@ MERGED from [org.maplibre.gl:android-sdk:11.8.0] C:\Users\Admin\.gradle\caches\9
 MERGED from [org.maplibre.gl:android-sdk:11.8.0] C:\Users\Admin\.gradle\caches\9.3.0\transforms\7bbead899acd2463b27c3e2e70dcd7ac\workspace\transformed\android-sdk-11.8.0\AndroidManifest.xml:16:5-81
 	android:name
 		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:13:22-78
+queries
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:15:5-18:15
+intent#action:name:android.intent.action.TTS_SERVICE
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:16:9-85
+action#android.intent.action.TTS_SERVICE
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:16:17-76
+	android:name
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:16:25-73
+intent#action:name:android.speech.action.RECOGNIZE_SPEECH
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:17:9-90
+action#android.speech.action.RECOGNIZE_SPEECH
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:17:17-81
+	android:name
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:17:25-78
 application
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:15:5-31:19
-INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:15:5-31:19
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:20:5-36:19
+INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:20:5-36:19
 MERGED from [androidx.compose.ui:ui-tooling-android:1.7.6] C:\Users\Admin\.gradle\caches\9.3.0\transforms\97ae0ecee53c7fb18de437bdc090b42c\workspace\transformed\ui-tooling-release\AndroidManifest.xml:22:5-26:19
 MERGED from [androidx.compose.ui:ui-tooling-android:1.7.6] C:\Users\Admin\.gradle\caches\9.3.0\transforms\97ae0ecee53c7fb18de437bdc090b42c\workspace\transformed\ui-tooling-release\AndroidManifest.xml:22:5-26:19
 MERGED from [com.google.android.gms:play-services-location:21.3.0] C:\Users\Admin\.gradle\caches\9.3.0\transforms\671443d2fd748288f0cc85794207086f\workspace\transformed\play-services-location-21.3.0\AndroidManifest.xml:6:5-20
@@ -134,27 +148,27 @@ MERGED from [androidx.startup:startup-runtime:1.1.1] C:\Users\Admin\.gradle\cach
 	android:appComponentFactory
 		ADDED from [androidx.core:core:1.13.1] C:\Users\Admin\.gradle\caches\9.3.0\transforms\a54c16cfe9a114c06726ec8b60419ad2\workspace\transformed\core-1.13.1\AndroidManifest.xml:28:18-86
 	android:label
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:17:9-34
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:22:9-34
 	android:allowBackup
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:18:9-36
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:23:9-36
 	android:theme
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:16:9-72
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:21:9-72
 activity#com.example.gazosmart.MainActivity
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:20:9-29:20
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:25:9-34:20
 	android:exported
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:22:13-36
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:27:13-36
 	android:name
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:21:13-41
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:26:13-41
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:24:13-27:29
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:29:13-32:29
 action#android.intent.action.MAIN
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:25:17-69
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:30:17-69
 	android:name
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:25:25-66
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:30:25-66
 category#android.intent.category.LAUNCHER
-ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:26:17-77
+ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:31:17-77
 	android:name
-		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:26:27-74
+		ADDED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml:31:27-74
 uses-sdk
 INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from C:\Users\Admin\Downloads\GazoSmart\app\src\main\AndroidManifest.xml

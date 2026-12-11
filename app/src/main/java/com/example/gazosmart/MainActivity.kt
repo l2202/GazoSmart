@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import com.example.gazosmart.pantallas.MapaGasolineras
 import com.example.gazosmart.pantallas.FiltrosZona
+import com.example.gazosmart.pantallas.MenuExplorar
 import com.example.gazosmart.pantallas.BarraZona
 import com.example.gazosmart.ubicacion.FiltroMunicipios
 import androidx.activity.compose.BackHandler
@@ -63,6 +64,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+private val ZonaFiltrosListas = compositionLocalOf<FiltrosZona?> { null }
 
 class MainActivity : ComponentActivity() {
 
@@ -411,217 +414,220 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                         TextButton(onClick = { avisoZona = "" }) { Text("Cerrar") }
                     }
                 }
-                when (pantalla) {
-                    "Asistente de voz" -> AsistenteVoz(estaciones.toList(), estacionesRecomendadas, evaluaciones.toList(), ubicacion, filtros, voz) { pantalla = it; mensaje = "" }
-                    "Viajes" -> Viajes(estacionesApi, ubicacion)
-                    "Inicio" -> InicioMapa(estacionesZona, ubicacion, buscandoUbicacion, filtros,
-                        { solicitarUbicacion() }, { pantalla = "Recomendaciones" }, estaciones, evaluaciones, reportes)
-                    "Catálogo" -> {
-                        var estadoCatalogo by remember { mutableStateOf("Todos") }
-                        var buscarCatalogo by remember { mutableStateOf("") }
-                        SelectorEstado(estadoCatalogo) { estadoCatalogo = it }
-                        Campo("Buscar por nombre, municipio o permiso", buscarCatalogo) { buscarCatalogo = it }
-                        val visibles = filtrarEstaciones(estaciones, estadoCatalogo, buscarCatalogo)
-                        Text("${visibles.size} gasolineras")
-                        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(visibles, key = { it.id }) { e ->
-                                Card(Modifier.fillMaxWidth()) {
-                                    Column(Modifier.padding(14.dp)) {
-                                        Text(e.nombre, fontWeight = FontWeight.Bold)
-                                        Text("${e.marca} · ${e.municipio} · ${if (e.activa) "Activa" else "Inactiva"}")
-                                        Text(
-                                            "Regular: ${precio(e.regular)} | Premium: ${precio(e.premium)} | Diesel: ${
-                                                precio(
-                                                    e.diesel
-                                                )
-                                            }"
-                                        )
-                                        if (e.idApi == null) {
-                                            Text("Desvío: ${e.desvio} km")
-                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                TextButton(onClick = {
-                                                    editId = e.id; pantalla = "Registro / edición"
-                                                }) { Text("Editar") }
-                                                TextButton(onClick = { borrarId = e.id }) { Text("Eliminar") }
-                                            }
-                                        } else {
-                                            Text("Gasolinera obtenida de la API")
-                                            Text("Estado: ${e.estado ?: "No disponible"}")
-                                            Text("Permiso: ${e.permiso ?: "No disponible"}")
-                                            Text("Desvío: No disponible")
-                                            val lat = e.latitud
-                                            val lon = e.longitud
-                                            if (lat != null && lon != null) BotonComoLlegar(lat, lon)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    "Registro / edición" -> Formulario(
-                        estaciones,
-                        editId,
-
-                        onSave = {
-                            mensaje = it
-                        },
-                        onCancel = {
-                            pantalla = "Catálogo"
-                        },
-
-                        guardar = { gasolinera ->
-                            corrutina.launch {
-                                try {
-                                    if (gasolinera.id == 0) {
-                                        repositorio.registrarGasolinera(gasolinera)
-                                        mensaje = "Gasolinera registrada correctamente."
-                                    } else {
-                                        val actualizado =
-                                            repositorio.actualizarGasolinera(gasolinera)
-                                        if (!actualizado) {
-                                            throw IllegalStateException(
-                                                "No se encontró la gasolinera."
+                CompositionLocalProvider(ZonaFiltrosListas provides filtros) {
+                    when (pantalla) {
+                        "Asistente de voz" -> AsistenteVoz(estaciones.toList(), estacionesRecomendadas, evaluaciones.toList(), ubicacion, filtros, voz) { pantalla = it; mensaje = "" }
+                        "Viajes" -> Viajes(estacionesApi, ubicacion)
+                        "Inicio" -> InicioMapa(estacionesZona, ubicacion, buscandoUbicacion, filtros,
+                            { solicitarUbicacion() }, { pantalla = "Recomendaciones" }, estaciones, evaluaciones, reportes)
+                        "Catálogo" -> {
+                            var estadoCatalogo by remember { mutableStateOf("Todos") }
+                            var buscarCatalogo by remember { mutableStateOf("") }
+                            var municipioCatalogo by remember { mutableStateOf("Todos") }
+                            FiltrosEstadoMunicipio(estaciones, estadoCatalogo, municipioCatalogo, { estadoCatalogo = it; municipioCatalogo = "Todos" }, { municipioCatalogo = it })
+                            Campo("Buscar por nombre, municipio o permiso", buscarCatalogo) { buscarCatalogo = it }
+                            val visibles = filtrarEstaciones(estaciones, estadoCatalogo, buscarCatalogo, municipioCatalogo)
+                            Text("${visibles.size} gasolineras")
+                            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                items(visibles, key = { it.id }) { e ->
+                                    Card(Modifier.fillMaxWidth()) {
+                                        Column(Modifier.padding(14.dp)) {
+                                            Text(e.nombre, fontWeight = FontWeight.Bold)
+                                            Text("${e.marca} · ${e.municipio} · ${if (e.activa) "Activa" else "Inactiva"}")
+                                            Text(
+                                                "Regular: ${precio(e.regular)} | Premium: ${precio(e.premium)} | Diesel: ${
+                                                    precio(
+                                                        e.diesel
+                                                    )
+                                                }"
                                             )
+                                            if (e.idApi == null) {
+                                                Text("Desvío: ${e.desvio} km")
+                                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    TextButton(onClick = {
+                                                        editId = e.id; pantalla = "Registro / edición"
+                                                    }) { Text("Editar") }
+                                                    TextButton(onClick = { borrarId = e.id }) { Text("Eliminar") }
+                                                }
+                                            } else {
+                                                Text("Gasolinera obtenida de la API")
+                                                Text("Estado: ${e.estado ?: "No disponible"}")
+                                                Text("Permiso: ${e.permiso ?: "No disponible"}")
+                                                Text("Desvío: No disponible")
+                                                val lat = e.latitud
+                                                val lon = e.longitud
+                                                if (lat != null && lon != null) BotonComoLlegar(lat, lon)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        "Registro / edición" -> Formulario(
+                            estaciones,
+                            editId,
+
+                            onSave = {
+                                mensaje = it
+                            },
+                            onCancel = {
+                                pantalla = "Catálogo"
+                            },
+
+                            guardar = { gasolinera ->
+                                corrutina.launch {
+                                    try {
+                                        if (gasolinera.id == 0) {
+                                            repositorio.registrarGasolinera(gasolinera)
+                                            mensaje = "Gasolinera registrada correctamente."
+                                        } else {
+                                            val actualizado =
+                                                repositorio.actualizarGasolinera(gasolinera)
+                                            if (!actualizado) {
+                                                throw IllegalStateException(
+                                                    "No se encontró la gasolinera."
+                                                )
+                                            }
+
+                                            mensaje = "Gasolinera actualizada correctamente."
                                         }
 
-                                        mensaje = "Gasolinera actualizada correctamente."
+                                        cargarDatos()
+
+                                        pantalla = "Catálogo"
+
+                                        Toast.makeText(
+                                            contexto,
+                                            mensaje,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+
+                                    } catch (error: CancellationException) {
+
+                                        throw error
+
+                                    } catch (error: Exception) {
+
+                                        mensaje = error.message ?: "Error al guardar."
+
+                                        Toast.makeText(
+                                            contexto,
+                                            mensaje,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
                                     }
-
-                                    cargarDatos()
-
-                                    pantalla = "Catálogo"
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                } catch (error: CancellationException) {
-
-                                    throw error
-
-                                } catch (error: Exception) {
-
-                                    mensaje = error.message ?: "Error al guardar."
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
                                 }
                             }
-                        }
-                    )
+                        )
 
-                    "Comparador" -> Comparador(estaciones, combustible, { combustible = it })
-                    "Servicio" -> Servicio(
-                        estaciones,
-                        evaluaciones,
-                        aviso = {
+                        "Comparador" -> Comparador(estaciones, combustible, { combustible = it })
+                        "Servicio" -> Servicio(
+                            estaciones,
+                            evaluaciones,
+                            aviso = {
 
-                            mensaje = it
+                                mensaje = it
 
-                            Toast.makeText(
-                                contexto,
-                                mensaje,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
+                                Toast.makeText(
+                                    contexto,
+                                    mensaje,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
 
-                        registrar = { evaluacion ->
+                            registrar = { evaluacion ->
 
-                            corrutina.launch {
+                                corrutina.launch {
 
+                                    try {
+
+                                        repositorio.registrarEvaluacion(evaluacion)
+
+                                        cargarDatos()
+
+                                        mensaje = "Evaluación registrada correctamente."
+
+                                        Toast.makeText(
+                                            contexto,
+                                            mensaje,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+
+                                    } catch (error: CancellationException) {
+
+                                        throw error
+
+                                    } catch (error: Exception) {
+
+                                        mensaje = error.message
+                                            ?: "Error al registrar la evaluación."
+
+                                        Toast.makeText(
+                                            contexto,
+                                            mensaje,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }
+                        )
+                        "Saturación" -> Saturacion(
+                            estaciones,
+                            reportes,
+
+                            aviso = {
+
+                                mensaje = it
+
+                                Toast.makeText(
+                                    contexto,
+                                    mensaje,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+
+                            registrar = { reporte ->
                                 try {
-
-                                    repositorio.registrarEvaluacion(evaluacion)
-
+                                    repositorio.registrarReporte(reporte)
                                     cargarDatos()
-
-                                    mensaje = "Evaluación registrada correctamente."
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
+                                    mensaje = "Reporte registrado correctamente."
+                                    Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
+                                    true
                                 } catch (error: CancellationException) {
-
                                     throw error
-
                                 } catch (error: Exception) {
-
-                                    mensaje = error.message
-                                        ?: "Error al registrar la evaluación."
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    mensaje = error.message ?: "Error al registrar el reporte."
+                                    Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
+                                    false
                                 }
                             }
-                        }
-                    )
-                    "Saturación" -> Saturacion(
-                        estaciones,
-                        reportes,
+                        )
+                        "Calculadora" -> Calculadora(
+                            estaciones,
+                            combustible,
+                            { combustible = it },
+                            litros,
+                            { litros = it },
+                            rendimiento,
+                            { rendimiento = it })
 
-                        aviso = {
-
-                            mensaje = it
-
-                            Toast.makeText(
-                                contexto,
-                                mensaje,
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-
-                        registrar = { reporte ->
-                            try {
-                                repositorio.registrarReporte(reporte)
-                                cargarDatos()
-                                mensaje = "Reporte registrado correctamente."
-                                Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
-                                true
-                            } catch (error: CancellationException) {
-                                throw error
-                            } catch (error: Exception) {
-                                mensaje = error.message ?: "Error al registrar el reporte."
-                                Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
-                                false
+                        "Recomendaciones" -> {
+                            var buscar by remember { mutableStateOf(true) }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (buscar) Button(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
+                                else OutlinedButton(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
+                                if (!buscar) Button(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
+                                else OutlinedButton(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
                             }
-                        }
-                    )
-                    "Calculadora" -> Calculadora(
-                        estaciones,
-                        combustible,
-                        { combustible = it },
-                        litros,
-                        { litros = it },
-                        rendimiento,
-                        { rendimiento = it })
-
-                    "Recomendaciones" -> {
-                        var buscar by remember { mutableStateOf(true) }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (buscar) Button(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
-                            else OutlinedButton(onClick = { buscar = true }, modifier = Modifier.weight(1f)) { Text("Buscar") }
-                            if (!buscar) Button(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
-                            else OutlinedButton(onClick = { buscar = false }, modifier = Modifier.weight(1f)) { Text("Sugerencias") }
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        if (buscar) ExplorarGasolineras(estacionesZona, ubicacion, buscandoUbicacion,
-                            { solicitarUbicacion() }, filtros)
-                        else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                            BarraZona(filtros, ubicacion, buscandoUbicacion, { solicitarUbicacion() })
-                            Recomendaciones(estacionesRecomendadas, evaluaciones, reportes, combustible,
-                                { combustible = it }, criterio, { criterio = it }, litros, rendimiento, ubicacion)
+                            Spacer(Modifier.height(8.dp))
+                            if (buscar) ExplorarGasolineras(estacionesZona, ubicacion, buscandoUbicacion,
+                                { solicitarUbicacion() }, filtros)
+                            else Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                                BarraZona(filtros, ubicacion, buscandoUbicacion, { solicitarUbicacion() })
+                                Recomendaciones(estacionesRecomendadas, evaluaciones, reportes, combustible,
+                                    { combustible = it }, criterio, { criterio = it }, litros, rendimiento, ubicacion)
+                            }
                         }
                     }
                 }
@@ -807,7 +813,8 @@ fun Formulario(
     var nombre by remember(id) { mutableStateOf(actual?.nombre ?: "") };
     var marca by remember(id) { mutableStateOf(actual?.marca ?: "") }
     var direccion by remember(id) { mutableStateOf(actual?.direccion ?: "") };
-    var municipio by remember(id) { mutableStateOf(actual?.municipio ?: "Zitacuaro") }
+    var municipio by remember(id) { mutableStateOf(actual?.municipio ?: "") }
+    var estadoRegistro by remember(id) { mutableStateOf(actual?.estado ?: "Sin estado") }
     var regular by remember(id) { mutableStateOf(actual?.regular?.toString() ?: "") };
     var premium by remember(id) { mutableStateOf(actual?.premium?.toString() ?: "") }
     var diesel by remember(id) { mutableStateOf(actual?.diesel?.toString() ?: "") };
@@ -826,6 +833,7 @@ fun Formulario(
         Campo("Nombre *", nombre) { nombre = it };
         Campo("Marca", marca) { marca = it };
         Campo("Direccion *", direccion) { direccion = it };
+        MenuExplorar("Estado", estadoRegistro, listOf("Sin estado") + EstadosMexico.estados) { estadoRegistro = it }
         Campo("Municipio *", municipio) { municipio = it }
         Campo("Precio regular ($/L)", regular) { regular = it };
         Campo("Precio premium ($/L)", premium) { premium = it };
@@ -904,6 +912,7 @@ fun Formulario(
                             marca = marca.trim(),
                             direccion = direccion.trim(),
                             municipio = municipio.trim(),
+                            estado = estadoRegistro.takeUnless { it == "Sin estado" },
                             regular = precioRegular,
                             premium = precioPremium,
                             diesel = precioDiesel,
@@ -939,9 +948,10 @@ fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
     SelectorCombustible(tipo, setTipo)
     var estado by remember { mutableStateOf("Todos") }
     var busqueda by remember { mutableStateOf("") }
-    SelectorEstado(estado) { estado = it }
+    var municipio by remember { mutableStateOf("Todos") }
+    FiltrosEstadoMunicipio(es, estado, municipio, { estado = it; municipio = "Todos" }, { municipio = it })
     Campo("Buscar gasolinera", busqueda) { busqueda = it }
-    val activos = filtrarEstaciones(es, estado, busqueda).filter { it.activa && it.precio(tipo) != null }
+    val activos = filtrarEstaciones(es, estado, busqueda, municipio).filter { it.activa && it.precio(tipo) != null }
     val orden = activos.sortedBy { it.precio(tipo) }
     val precios = activos.mapNotNull { it.precio(tipo) }
     if (precios.isEmpty()) Text("No hay precios disponibles.") else {
@@ -951,7 +961,7 @@ fun Comparador(es: List<Gasolinera>, tipo: String, setTipo: (String) -> Unit) {
             items(orden) { e ->
                 ListItem(
                     headlineContent = { Text(e.nombre) },
-                    supportingContent = { Text("${e.estado ?: e.municipio} · ${precio(e.precio(tipo))} por litro") },
+                    supportingContent = { Text("${listOfNotNull(e.estado, e.municipio).filter { it.isNotBlank() }.joinToString(" · ")} · ${precio(e.precio(tipo))} por litro") },
                     trailingContent = {
                         if (e.precio(tipo) == precios.minOrNull()) Text(
                             "MÍNIMO",
@@ -1246,6 +1256,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
     var mostrarDialogo by remember { mutableStateOf(false) }
     var busqueda by remember { mutableStateOf("") }
     var estadoSelector by remember { mutableStateOf("Todos") }
+    var municipioSelector by remember { mutableStateOf("Todos") }
     val seleccionada = es.find { it.id.toString() == id }
     OutlinedButton(onClick = { busqueda = ""; mostrarDialogo = true },
         modifier = Modifier.fillMaxWidth()) {
@@ -1253,7 +1264,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
         Icon(Icons.Default.ArrowDropDown, "Seleccionar")
     }
     if (mostrarDialogo) {
-        val filtradas = filtrarEstaciones(es, estadoSelector, busqueda).sortedBy { it.nombre }
+        val filtradas = filtrarEstaciones(es, estadoSelector, busqueda, municipioSelector).sortedBy { it.nombre }
         AlertDialog(onDismissRequest = { mostrarDialogo = false },
             title = { Text("Seleccionar gasolinera") },
             text = {
@@ -1262,7 +1273,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
                         label = { Text("Buscar gasolinera") },
                         placeholder = { Text("Nombre, estado o municipio") },
                         singleLine = true, modifier = Modifier.fillMaxWidth())
-                    SelectorEstado(estadoSelector) { estadoSelector = it }
+                    FiltrosEstadoMunicipio(es, estadoSelector, municipioSelector, { estadoSelector = it; municipioSelector = "Todos" }, { municipioSelector = it })
                     Text("${filtradas.size} gasolineras encontradas")
                     if (filtradas.isEmpty()) Text("No se encontraron gasolineras.")
                     else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 350.dp)) {
@@ -1272,7 +1283,7 @@ fun SelectorEstacion(es: List<Gasolinera>, id: String, set: (String) -> Unit) {
                             }, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.fillMaxWidth()) {
                                     Text(gasolinera.nombre, fontWeight = FontWeight.Bold)
-                                    Text(gasolinera.estado ?: gasolinera.municipio)
+                                    Text(listOfNotNull(gasolinera.estado, gasolinera.municipio).filter { it.isNotBlank() }.joinToString(" · "))
                                     Text("Regular: ${precio(gasolinera.regular)}")
                                     Text(if (gasolinera.idApi != null) "Registro de API" else "Registro manual")
                                 }
@@ -1303,7 +1314,7 @@ fun icono(s: String) = when (s) {
 
 
 // Filtro compartido por catálogo, comparador y selector de estaciones.
-private fun filtrarEstaciones(lista: List<Gasolinera>, estado: String, texto: String): List<Gasolinera> {
+private fun filtrarEstaciones(lista: List<Gasolinera>, estado: String, texto: String, municipio: String = "Todos"): List<Gasolinera> {
     val consulta = texto.trim()
     return lista.filter { e ->
         val coincideEstado = when (estado) {
@@ -1311,7 +1322,7 @@ private fun filtrarEstaciones(lista: List<Gasolinera>, estado: String, texto: St
             "Sin estado" -> e.estado.isNullOrBlank()
             else -> e.estado == estado
         }
-        coincideEstado && listOf(e.nombre, e.municipio, e.marca, e.estado.orEmpty(), e.permiso.orEmpty())
+        coincideEstado && (municipio == "Todos" || e.municipio == municipio) && listOf(e.nombre, e.municipio, e.marca, e.estado.orEmpty(), e.permiso.orEmpty())
             .any { it.contains(consulta, ignoreCase = true) }
     }
 }
@@ -1329,5 +1340,35 @@ fun SelectorEstado(estado: String, seleccionar: (String) -> Unit) {
                 DropdownMenuItem(text = { Text(opcion) }, onClick = { seleccionar(opcion); abierto = false })
             }
         }
+    }
+}
+
+@Composable
+private fun FiltrosEstadoMunicipio(es: List<Gasolinera>, estado: String, municipio: String,
+                                   cambiarEstado: (String) -> Unit, cambiarMunicipio: (String) -> Unit) {
+    val zona = ZonaFiltrosListas.current
+    SelectorEstado(estado) { nuevo ->
+        cambiarEstado(nuevo)
+        if (zona != null && nuevo in EstadosMexico.estados) {
+            zona.modo = "Estado"
+            zona.estado = nuevo
+            zona.municipio = "Todos"
+        }
+    }
+    if (estado != "Todos") {
+        val nombres = filtrarEstaciones(es, estado, "").map { it.municipio }
+            .filter { it.isNotBlank() && it != "No disponible" }.distinct().sorted()
+        MenuExplorar("Municipio", municipio, (listOf("Todos") + nombres).distinct()) {
+            cambiarMunicipio(it)
+        }
+        if (zona != null && zona.estadoActual() == estado && zona.cargandoMunicipios) {
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text("Actualizando municipios…", style = MaterialTheme.typography.bodySmall)
+        } else if (zona != null && zona.estadoActual() == estado && zona.avisoMunicipios.isNotBlank()) {
+            Text(zona.avisoMunicipios, style = MaterialTheme.typography.bodySmall)
+            TextButton(onClick = { zona.reintento++ }) { Text("Reintentar") }
+        }
+    } else {
+        Text("Selecciona un estado para filtrar por municipio.", style = MaterialTheme.typography.bodySmall)
     }
 }

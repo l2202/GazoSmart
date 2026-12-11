@@ -48,31 +48,53 @@ fun Viajes(estaciones: List<GasolineraApi>, ubicacion: Location?) {
     var mensaje by remember { mutableStateOf("") }
     var ocupado by remember { mutableStateOf(false) }
     fun limpiar() { ruta = null; paradas = emptyList() }
-    fun buscar(esOrigen: Boolean) {
-        ocupado = true; mensaje = "Buscando lugares…"; limpiar()
-        corrutina.launch {
-            try {
-                val lista = buscarLugar(Geocoder(contexto, Locale("es","MX")), if(esOrigen) origenTexto else destinoTexto)
-                if(esOrigen) opcionesOrigen = lista else opcionesDestino = lista
-                mensaje = if(lista.isEmpty()) "No encontré el lugar. Escribe ciudad y estado." else "Selecciona el lugar correcto."
-            } catch(e: CancellationException) { throw e } catch(e: Exception) { mensaje = "No se pudo buscar el lugar." }
-            finally { ocupado = false }
-        }
+    var buscandoOrigen by remember { mutableStateOf(false) }
+    var buscandoDestino by remember { mutableStateOf(false) }
+    var avisoOrigen by remember { mutableStateOf("") }
+    var avisoDestino by remember { mutableStateOf("") }
+    LaunchedEffect(origenTexto, origen, usarUbicacion) {
+        buscandoOrigen = false; avisoOrigen = ""
+        if (usarUbicacion || origen != null || origenTexto.trim().length < 3) return@LaunchedEffect
+        delay(500)
+        buscandoOrigen = true
+        try {
+            opcionesOrigen = buscarLugar(Geocoder(contexto, Locale("es", "MX")), origenTexto.trim()).distinctBy { it.first }
+            if (opcionesOrigen.isEmpty()) avisoOrigen = "Sin resultados. Agrega el estado."
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { avisoOrigen = "No se pudieron consultar lugares. Revisa tu conexión." }
+        finally { buscandoOrigen = false }
+    }
+    LaunchedEffect(destinoTexto, destino) {
+        buscandoDestino = false; avisoDestino = ""
+        if (destino != null || destinoTexto.trim().length < 3) return@LaunchedEffect
+        delay(500)
+        buscandoDestino = true
+        try {
+            opcionesDestino = buscarLugar(Geocoder(contexto, Locale("es", "MX")), destinoTexto.trim()).distinctBy { it.first }
+            if (opcionesDestino.isEmpty()) avisoDestino = "Sin resultados. Agrega el estado."
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { avisoDestino = "No se pudieron consultar lugares. Revisa tu conexión." }
+        finally { buscandoDestino = false }
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("GazoSmart Viajes", style = MaterialTheme.typography.headlineSmall)
         Row { Checkbox(usarUbicacion, { usarUbicacion = it; limpiar() }, enabled = ubicacion != null && !ocupado); Text("Salir desde mi ubicación", Modifier.padding(top=12.dp)) }
         if(!usarUbicacion) {
-            OutlinedTextField(origenTexto, { origenTexto=it; origen=null; opcionesOrigen=emptyList(); limpiar() }, label={Text("Origen, ciudad y estado")}, enabled=!ocupado, modifier=Modifier.fillMaxWidth())
-            TextButton(onClick={buscar(true)}, enabled=!ocupado && origenTexto.isNotBlank()) { Text("Buscar origen") }
+            OutlinedTextField(origenTexto, { origenTexto=it; origen=null; opcionesOrigen=emptyList(); limpiar() }, label={Text("Origen")}, placeholder={Text("Ej. Morelia, Michoacán")}, singleLine=true, enabled=!ocupado, modifier=Modifier.fillMaxWidth())
+            if (buscandoOrigen) LinearProgressIndicator(Modifier.fillMaxWidth())
+            if (avisoOrigen.isNotBlank()) Text(avisoOrigen)
+            if (opcionesOrigen.isNotEmpty()) Text("Selecciona tu origen")
             opcionesOrigen.forEach { (nombre,punto) -> TextButton(onClick={origen=punto; origenTexto=nombre; opcionesOrigen=emptyList(); limpiar()}, enabled=!ocupado) { Text(nombre) } }
         }
-        OutlinedTextField(destinoTexto, { destinoTexto=it; destino=null; opcionesDestino=emptyList(); limpiar() }, label={Text("Destino, ciudad y estado")}, enabled=!ocupado, modifier=Modifier.fillMaxWidth())
-        TextButton(onClick={buscar(false)}, enabled=!ocupado && destinoTexto.isNotBlank()) { Text("Buscar destino") }
+        OutlinedTextField(destinoTexto, { destinoTexto=it; destino=null; opcionesDestino=emptyList(); limpiar() }, label={Text("Destino")}, placeholder={Text("Ej. Guadalajara, Jalisco")}, singleLine=true, enabled=!ocupado, modifier=Modifier.fillMaxWidth())
+        if (buscandoDestino) LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (avisoDestino.isNotBlank()) Text(avisoDestino)
+        if (opcionesDestino.isNotEmpty()) Text("Selecciona tu destino")
         opcionesDestino.forEach { (nombre,punto) -> TextButton(onClick={destino=punto; destinoTexto=nombre; opcionesDestino=emptyList(); limpiar()}, enabled=!ocupado) { Text(nombre) } }
         if(!ocupado) {
             MenuExplorar("Combustible",tipo,listOf("Regular","Premium","Diésel")) { tipo=it; limpiar() }
-            MenuExplorar("Desvío máximo (minutos)",maxDesvio,listOf("3","5","10","15")) { maxDesvio=it; limpiar() }
+            MenuExplorar("Tiempo adicional permitido", "$maxDesvio min", listOf("3 min","5 min","10 min","15 min")) { maxDesvio=it.substringBefore(" "); limpiar() }
+            Text("Tiempo extra de recorrido para pasar por una gasolinera. No incluye la carga de combustible.", style=MaterialTheme.typography.bodySmall)
         }
         Button(onClick={
             val a = (if(usarUbicacion) ubicacion?.puntoRuta() else origen) ?: return@Button
