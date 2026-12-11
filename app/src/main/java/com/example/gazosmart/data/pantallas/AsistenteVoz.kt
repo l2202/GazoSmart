@@ -66,21 +66,51 @@ fun AsistenteVoz(todas: List<Gasolinera>, zona: List<Gasolinera>, evaluaciones: 
         val ruta = q.contains("llevame") || q.contains("como llegar")
         val mejor = q.contains("calificad") || q.contains("estrellas")
         val barata = q.contains("barat") || q.contains("econom") || q.contains("conviene") || presupuesto != null
-        if (!cerca && !ruta && !mejor && !barata && radio == null) { responder("No entendí la consulta."); return }
-        if ((radio != null || cerca || ruta) && ubicacion == null) { responder("Necesito tu ubicación para calcular distancias. "); return }
+        if (!cerca && !ruta && !mejor && !barata && radio == null && !q.contains("gasolin")) { responder("No entendí la consulta."); return }
+        // El asistente no depende del filtro general de estado.
+        val estadoPreferido = normalizarVoz(filtros.estadoActual())
+        val municipios = (todas.map { it.municipio } + filtros.municipios)
+            .filter { it.isNotBlank() && normalizarVoz(it) != "todos" }
+            .distinctBy { normalizarVoz(it) }
+            .sortedByDescending { it.length }
+        val municipioPedido = municipios.firstOrNull { nombre ->
+            val n = Regex.escape(normalizarVoz(nombre.trim()))
+            Regex("\\b$n\\b").containsMatchIn(q)
+        }
+        // Si se escribió un lugar que no está identificado, no devolver todo el estado.
+        val lugarEscrito = Regex("\\b(?:en|de)\\s+([a-z][a-z ]+)$").find(q)?.groupValues?.get(1)?.trim()
+        val lugarTrasPrecio = Regex("\\b(?:barata|barato|economica|economico)\\s+([a-z][a-z ]+)$").find(q)?.groupValues?.get(1)?.trim()
+        val posibleLugar = lugarEscrito ?: lugarTrasPrecio
+        if (municipioPedido == null && radio == null && posibleLugar != null &&
+            posibleLugar !in listOf("mi ubicacion", "mi zona", "mi localidad", "aqui", "regular", "premium", "diesel", "cerca de mi", "mi", "gasolina", "combustible", "cinco estrellas", "servicio", "precio", "la zona", "mi posicion")) {
+            responder("No pude identificar el municipio $posibleLugar en el catálogo. Verifica el nombre o busca cerca de tu ubicación.")
+            return
+        }
         val origen = ubicacion?.puntoRuta()
-        val usarRadio = origen != null && (radio != null || filtros.usaRadio(ubicacion) || cerca || ruta)
-        val limite = radio ?: filtros.radio
-        val candidatas = (if (usarRadio) todas else zona).filter { e ->
-            e.activa && (!usarRadio || (e.latitud != null && e.longitud != null && distanciaDirecta(origen!!, PuntoRuta(e.latitud!!, e.longitud!!)) <= limite))
+        val usarRadio = municipioPedido == null || radio != null
+        val limite = radio ?: filtros.radio.takeIf { it.isFinite() && it > 0 } ?: 5.0
+        if ((usarRadio || cerca || ruta) && origen == null) {
+            responder("Activa tu ubicación y permite el acceso al GPS para buscar gasolineras cercanas.")
+            return
+        }
+        val delMunicipio = if (municipioPedido != null) todas.filter {
+            normalizarVoz(it.municipio.trim()) == normalizarVoz(municipioPedido.trim())
+        } else todas
+        // Si el municipio existe en varios estados, priorizar el estado seleccionado.
+        val coincidenciasEstado = delMunicipio.filter { normalizarVoz(it.estado.orEmpty()) == estadoPreferido }
+        val base = if (municipioPedido != null && coincidenciasEstado.isNotEmpty()) coincidenciasEstado else delMunicipio
+        val candidatas = base.filter { e ->
+            e.activa && (!usarRadio || (e.latitud != null && e.longitud != null &&
+                    distanciaDirecta(origen!!, PuntoRuta(e.latitud, e.longitud)) <= limite))
         }
         val ordenadas = when {
             mejor -> candidatas.filter { e -> evaluaciones.any { it.gasolineraId == e.id } }.sortedByDescending { e -> evaluaciones.filter { it.gasolineraId == e.id }.map { it.promedio }.average() }
-            cerca && !barata -> candidatas.filter { it.latitud != null && it.longitud != null }.sortedBy { distanciaDirecta(origen!!, PuntoRuta(it.latitud!!, it.longitud!!)) }
-            radio != null && !barata -> candidatas.sortedBy { distanciaDirecta(origen!!, PuntoRuta(it.latitud!!, it.longitud!!)) }
+            (cerca || radio != null || ruta || !barata) && !barata -> candidatas.filter { it.latitud != null && it.longitud != null }.sortedBy { e ->
+                if (origen != null) distanciaDirecta(origen, PuntoRuta(e.latitud!!, e.longitud!!)) else 0.0
+            }
             else -> candidatas.filter { (it.precio(tipo) ?: 0.0) > 0 }.sortedBy { it.precio(tipo) }
         }
-        if (ordenadas.isEmpty()) { responder("No encontré estaciones con datos suficientes en esa zona."); return }
+        if (ordenadas.isEmpty()) { responder(if (municipioPedido != null) "No encontré gasolineras con datos suficientes en $municipioPedido" + (if (usarRadio) " dentro de $limite km de tu ubicación." else ".") else "No encontré gasolineras dentro de $limite km de tu ubicación. Puedes indicar un radio mayor."); return }
         ocupado = true
         corrutina.launch {
             try {
@@ -101,7 +131,7 @@ fun AsistenteVoz(todas: List<Gasolinera>, zona: List<Gasolinera>, evaluaciones: 
                 val e = final.first()
                 val p = e.precio(tipo)
                 val r = verificadas.firstOrNull { it.first.id == e.id }?.second
-                var info = if (radio != null) "Encontré ${candidatas.size} gasolineras en un radio de $radio km en línea recta. Mostrando hasta cinco resultados. ${e.nombre}. " else "${e.nombre}. "
+                var info = if (municipioPedido != null) "Resultados en $municipioPedido. ${e.nombre}. " else "Resultados dentro de $limite km de tu ubicación (en línea recta). ${e.nombre}. "
                 if (p != null) info += "$tipo: ${String.format(Locale.US, "%.2f", p)} pesos por litro. "
                 if (presupuesto != null && p != null && p > 0) info += "Con $presupuesto pesos puedes cargar ${String.format(Locale.US, "%.2f", presupuesto / p)} litros. "
                 if (mejor) info += "Calificación promedio: ${String.format(Locale.US, "%.1f", evaluaciones.filter { it.gasolineraId == e.id }.map { it.promedio }.average())} de 5. "
@@ -117,7 +147,7 @@ fun AsistenteVoz(todas: List<Gasolinera>, zona: List<Gasolinera>, evaluaciones: 
     }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Asistente GazoSmart", style = MaterialTheme.typography.headlineSmall)
-        Text(filtros.resumen(ubicacion))
+        Text(if (ubicacion != null) "Cerca de ti · Radio habitual: ${filtros.radio} km" else "Ubicación no disponible · Puedes consultar un municipio")
         OutlinedTextField(consulta, { consulta = it }, label = { Text("Escribe o usa tu voz") }, modifier = Modifier.fillMaxWidth())
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { try { escuchar.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply { putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM); putExtra(RecognizerIntent.EXTRA_LANGUAGE, "es-MX") }) } catch (e: Exception) { responder("Reconocimiento de voz no disponible. Escribe tu consulta.") } }, enabled = !ocupado, modifier = Modifier.weight(1f)) { Text("Hablar") }
@@ -128,6 +158,7 @@ fun AsistenteVoz(todas: List<Gasolinera>, zona: List<Gasolinera>, evaluaciones: 
         destino?.let { if (it.latitud != null && it.longitud != null) BotonComoLlegar(it.latitud, it.longitud) }
         resultados.forEach { e -> Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(12.dp)) {
             Text(e.nombre, style = MaterialTheme.typography.titleMedium)
+            Text(listOf(e.municipio, e.estado.orEmpty()).filter { it.isNotBlank() }.joinToString(", "), style = MaterialTheme.typography.bodySmall)
             Text("Regular: ${e.regular ?: "Sin precio"} · Premium: ${e.premium ?: "Sin precio"} · Diésel: ${e.diesel ?: "Sin precio"}")
             if (e.latitud != null && e.longitud != null) {
                 if (ubicacion != null) Text(String.format(Locale.US, "%.1f km en línea recta", distanciaDirecta(ubicacion.puntoRuta(), PuntoRuta(e.latitud, e.longitud))))
