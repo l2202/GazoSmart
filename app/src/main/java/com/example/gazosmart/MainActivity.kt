@@ -583,38 +583,18 @@ fun GazoSmartApp(repositorio: GazoSmartRepository) {
                         },
 
                         registrar = { reporte ->
-
-                            corrutina.launch {
-
-                                try {
-
-                                    repositorio.registrarReporte(reporte)
-
-                                    cargarDatos()
-
-                                    mensaje = "Reporte registrado correctamente."
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-
-                                } catch (error: CancellationException) {
-
-                                    throw error
-
-                                } catch (error: Exception) {
-
-                                    mensaje = error.message
-                                        ?: "Error al registrar el reporte."
-
-                                    Toast.makeText(
-                                        contexto,
-                                        mensaje,
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                }
+                            try {
+                                repositorio.registrarReporte(reporte)
+                                cargarDatos()
+                                mensaje = "Reporte registrado correctamente."
+                                Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
+                                true
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (error: Exception) {
+                                mensaje = error.message ?: "Error al registrar el reporte."
+                                Toast.makeText(contexto, mensaje, Toast.LENGTH_SHORT).show()
+                                false
                             }
                         }
                     )
@@ -1054,9 +1034,12 @@ fun Servicio(es: List<Gasolinera>, ev: List<Evaluacion>, aviso: (String) -> Unit
 }
 
 @Composable
-fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit,  registrar: (Reporte) -> Unit) {
+fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit,  registrar: suspend (Reporte) -> Boolean) {
     var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") };
     var veh by remember { mutableStateOf("0") };
+    var guardando by remember { mutableStateOf(false) }
+    val alcance = rememberCoroutineScope()
+    var soloSeleccionada by remember { mutableStateOf(false) }
     var espera by remember { mutableStateOf("0") }
     Text("Reporte manual de saturación", style = MaterialTheme.typography.titleLarge)
     if (es.isEmpty()) Text("Registra una estación primero.") else {
@@ -1096,25 +1079,39 @@ fun Saturacion(es: List<Gasolinera>, rep: List<Reporte>, aviso: (String) -> Unit
                         fecha = fechaActual
                     )
 
-                    registrar(reporte)
+                    guardando = true
+                    alcance.launch {
+                        try { if (registrar(reporte)) { veh = "0"; espera = "0" } }
+                        finally { guardando = false }
+                    }
                 }
             },
+            enabled = !guardando,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Registrar reporte")
+            Text(if (guardando) "Guardando…" else "Registrar reporte")
         }
     }
-    Spacer(Modifier.height(8.dp)); LazyColumn(Modifier.heightIn(max = 220.dp)) { items(es.filter { e -> rep.any { it.gasolineraId == e.id } }) { e ->
-        val r = rep.lastOrNull { it.gasolineraId == e.id }; Text(
-        "${e.nombre}: ${
-            if (r == null) "Sin reporte" else "${
-                nivel(
-                    r.vehiculos
-                )
-            } · ${r.vehiculos} vehículos · ${r.espera} min · ${r.fecha}"
-        }"
-    )
-    } }
+    Spacer(Modifier.height(8.dp))
+    Text("Historial de reportes (${rep.size})", fontWeight = FontWeight.Bold)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(soloSeleccionada, { soloSeleccionada = it })
+        Text("Solo gasolinera seleccionada")
+    }
+    val nombres = remember(es.toList()) { es.associateBy { it.id } }
+    val historial = rep.filter { !soloSeleccionada || it.gasolineraId.toString() == id }.sortedByDescending { it.id }
+    if (historial.isEmpty()) Text("No hay reportes registrados.")
+    LazyColumn(Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(historial, key = { it.id }) { r ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(nombres[r.gasolineraId]?.nombre ?: "Gasolinera ${r.gasolineraId}", fontWeight = FontWeight.Bold)
+                    Text("${nivel(r.vehiculos)} · ${r.vehiculos} vehículos · ${r.espera} min")
+                    Text("${r.fecha} · Reporte #${r.id}")
+                }
+            }
+        }
+    }
     Text(
         "Los reportes son observaciones manuales, no mediciones en vivo.",
         style = MaterialTheme.typography.bodySmall
@@ -1132,40 +1129,15 @@ fun Calculadora(
     setRendimiento: (String) -> Unit
 ) {
     var id by remember { mutableStateOf(es.firstOrNull()?.id?.toString() ?: "") }
-    Text(
-        "Calculadora de carga y desvío",
-        style = MaterialTheme.typography.titleLarge
-    ); SelectorCombustible(tipo, setTipo)
-    if (es.isEmpty()) Text("No hay estaciones registradas.") else SelectorEstacion(es, id) {
-        id = it
-    }
+    Text("Calculadora de carga", style = MaterialTheme.typography.titleLarge)
+    SelectorCombustible(tipo, setTipo)
+    if (es.isEmpty()) Text("No hay estaciones registradas.") else SelectorEstacion(es, id) { id = it }
     Campo("Litros", litros, setLitros)
-    val e = es.firstOrNull { it.id == id.toIntOrNull() }
-    if (e != null && e.idApi == null) {
-        Campo("Rendimiento del vehículo (km/L)", rendimiento, setRendimiento)
-    }
-    val p = e?.precio(tipo);
-    val l = litros.toDoubleOrNull();
-    val kmL = rendimiento.toDoubleOrNull()
-    if (e != null && p != null && l != null && l.isFinite() && l > 0) {
-        val carga = l * p; Text("Costo de carga: ${dinero(carga)}")
-        if (e.idApi != null) {
-            Text("El costo del desvío no está disponible para esta gasolinera.")
-        } else if (kmL != null && kmL.isFinite() && kmL > 0) {
-            val extra =
-                (e.desvio * 2 / kmL) * p; Text("Costo extra por desvío: ${dinero(extra)}"); Text(
-                "Costo total estimado: ${
-                    dinero(
-                        carga + extra
-                    )
-                }", fontWeight = FontWeight.Bold
-            )
-        } else Text("Ingresa un rendimiento mayor que cero para calcular el desvío.")
+    val p = es.firstOrNull { it.id == id.toIntOrNull() }?.precio(tipo)
+    val l = litros.toDoubleOrNull()
+    if (p != null && l != null && l.isFinite() && l > 0) {
+        Text("Costo total de carga: ${dinero(l * p)}", fontWeight = FontWeight.Bold)
     } else Text("Selecciona una estación con ese combustible e ingresa litros mayores que cero.")
-    Text(
-        "Estimación: considera desvío de ida y vuelta y rendimiento constante. No incluye desgaste, peajes ni valor del tiempo.",
-        style = MaterialTheme.typography.bodySmall
-    )
 }
 
 @Composable

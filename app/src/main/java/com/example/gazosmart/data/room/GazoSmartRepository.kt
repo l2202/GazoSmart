@@ -325,7 +325,7 @@ class GazoSmartRepository(
     ): ReporteEntity {
 
         return ReporteEntity(
-            id = reporte.id,
+            id = 0,
             gasolineraId = reporte.gasolineraId,
             vehiculos = reporte.vehiculos,
             espera = reporte.espera,
